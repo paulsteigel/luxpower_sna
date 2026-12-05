@@ -1,5 +1,5 @@
 wifi:
-  use_address: ${name}.freemyip.com
+  #use_address: ${name}.freemyip.com
   ap:
     ssid: "ESPHome Setup"
 
