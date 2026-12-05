@@ -146,7 +146,7 @@ void LuxpowerSNAComponent::loop() {
 
     // ── Handle disconnection / reconnect ──────────────────────────────────
     if (state_ == State::DISCONNECTED) {
-        if (now - last_connect_ms_ >= 10000) {
+        if (now - last_connect_ms_ >= connect_backoff_ms_ + retry_jitter_ms_) {
             last_connect_ms_ = now;
             ESP_LOGI(TAG, "Connecting to %s:%u…", host_.c_str(), port_);
             if (start_connect_()) {
@@ -201,7 +201,12 @@ void LuxpowerSNAComponent::loop() {
                 req_sent_ms_ = now;
                 return;
             }
-            if (!initial_hold_done_) {
+            if (!input_started_session_) {
+                input_started_session_ = true;
+                last_input_poll_ms_ = now;
+                bank_idx_ = 0;
+                state_ = State::POLLING_INPUT;
+            } else if (!initial_hold_done_) {
                 bank_idx_ = 0;
                 state_ = State::POLLING_HOLD;
             } else if (now - last_input_poll_ms_ >= update_interval_ms_) {
@@ -224,6 +229,7 @@ void LuxpowerSNAComponent::loop() {
                 req_sent_ms_ = now;
             } else {
                 ESP_LOGI(TAG, "Input poll cycle complete.");
+                connect_backoff_ms_ = RECONNECT_BASE_MS;
                 state_ = State::IDLE;
             }
             break;
@@ -265,6 +271,13 @@ bool LuxpowerSNAComponent::start_connect_() {
 
     int yes = 1;
     setsockopt(sock_fd_, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
+    // Detect a half-open session (dongle power-cycled / WiFi lost) instead of
+    // holding a dead socket until the response timeout keeps failing.
+    setsockopt(sock_fd_, SOL_SOCKET, SO_KEEPALIVE, &yes, sizeof(yes));
+    int ka_idle = 30, ka_intvl = 10, ka_cnt = 3;
+    setsockopt(sock_fd_, IPPROTO_TCP, TCP_KEEPIDLE,  &ka_idle,  sizeof(ka_idle));
+    setsockopt(sock_fd_, IPPROTO_TCP, TCP_KEEPINTVL, &ka_intvl, sizeof(ka_intvl));
+    setsockopt(sock_fd_, IPPROTO_TCP, TCP_KEEPCNT,   &ka_cnt,   sizeof(ka_cnt));
 
     struct addrinfo hints{};
     hints.ai_family   = AF_INET;
@@ -285,6 +298,8 @@ bool LuxpowerSNAComponent::start_connect_() {
     int ret = connect(sock_fd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr));
     if (ret == 0) {
         ESP_LOGI(TAG, "Connected immediately to %s:%u", host_.c_str(), port_);
+        connected_at_ms_ = esphome::millis();
+        session_frames_ = 0;
         state_ = State::IDLE;
         return true;
     }
@@ -323,18 +338,41 @@ bool LuxpowerSNAComponent::check_connect_() {
     }
 
     ESP_LOGI(TAG, "Connected to %s:%u", host_.c_str(), port_);
+    connected_at_ms_ = esphome::millis();
+    session_frames_ = 0;
     state_ = State::IDLE;
     return true;
 }
 
 void LuxpowerSNAComponent::close_socket_() {
     if (sock_fd_ >= 0) {
+        // Orderly FIN so the dongle frees its single client slot at once.
+        shutdown(sock_fd_, SHUT_RDWR);
         close(sock_fd_);
         sock_fd_ = -1;
     }
     recv_buf_len_ = 0;
     awaiting_ = false;
+    input_started_session_ = false;
     state_ = State::DISCONNECTED;
+}
+
+// Called when the peer drops us (not on our own deliberate close). A session
+// that dies young backs the next attempt off; a healthy one resets the wait.
+void LuxpowerSNAComponent::on_session_lost_(const char *why) {
+    uint32_t now = esphome::millis();
+    uint32_t life = now - connected_at_ms_;
+    if (life < SESSION_HEALTHY_MS) {
+        connect_backoff_ms_ = std::min<uint32_t>(connect_backoff_ms_ * 2, RECONNECT_MAX_MS);
+    } else {
+        connect_backoff_ms_ = RECONNECT_BASE_MS;
+    }
+    retry_jitter_ms_ = esphome::random_uint32() % 3000;
+    ESP_LOGW(TAG, "%s after %u ms, %u frames; next retry in %u s",
+             why, (unsigned) life, (unsigned) session_frames_,
+             (unsigned) ((connect_backoff_ms_ + retry_jitter_ms_) / 1000));
+    close_socket_();
+    last_connect_ms_ = now;
 }
 
 int LuxpowerSNAComponent::send_bytes_(const uint8_t *data, size_t len) {
@@ -356,19 +394,28 @@ void LuxpowerSNAComponent::try_recv_() {
     struct timeval tv{0, 0};
     if (select(sock_fd_ + 1, &rfds, nullptr, nullptr, &tv) <= 0) return;
 
-    uint8_t tmp[256];
-    int n = recv(sock_fd_, tmp, sizeof(tmp), 0);
-    if (n > 0) {
-        size_t space = sizeof(recv_buf_) - recv_buf_len_;
-        size_t copy_n = (size_t)n < space ? (size_t)n : space;
-        memcpy(recv_buf_ + recv_buf_len_, tmp, copy_n);
-        recv_buf_len_ += copy_n;
-    } else if (n == 0) {
-        ESP_LOGW(TAG, "Connection closed by remote");
-        close_socket_();
-    } else if (errno != EAGAIN && errno != EWOULDBLOCK) {
-        ESP_LOGW(TAG, "recv() error %d – reconnecting", errno);
-        close_socket_();
+    // Drain what is available (up to 4 reads) so a burst of dongle frames
+    // (it pushes the hold bank by itself) does not queue across loop ticks.
+    for (int i = 0; i < 4 && sock_fd_ >= 0; i++) {
+        uint8_t tmp[256];
+        int n = recv(sock_fd_, tmp, sizeof(tmp), 0);
+        if (n > 0) {
+            size_t space = sizeof(recv_buf_) - recv_buf_len_;
+            size_t copy_n = (size_t)n < space ? (size_t)n : space;
+            memcpy(recv_buf_ + recv_buf_len_, tmp, copy_n);
+            recv_buf_len_ += copy_n;
+            if ((size_t) n < sizeof(tmp)) break;
+        } else if (n == 0) {
+            on_session_lost_("Connection closed by remote");
+            return;
+        } else {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                char why[40];
+                snprintf(why, sizeof(why), "recv() error %d", errno);
+                on_session_lost_(why);
+            }
+            return;
+        }
     }
 }
 
@@ -436,7 +483,16 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
     uint8_t  dev_fn = df[1];
     uint16_t reg    = (uint16_t)(df[12] | (df[13] << 8));
 
-    awaiting_ = false;
+    session_frames_++;
+
+    // The dongle also pushes frames nobody asked for (e.g. the hold bank right
+    // after connect). Use their data, but only a reply that matches the request
+    // in flight may advance the poll state machine.
+    const bool is_reply = awaiting_ && dev_fn == req_fn_ && reg == req_reg_;
+    if (!is_reply && (dev_fn == LUX_FN_READ_INPUT || dev_fn == LUX_FN_READ_HOLD)) {
+        ESP_LOGV(TAG, "Unsolicited/stale frame fn=%u reg=%u (waiting fn=%u reg=%u)",
+                 dev_fn, reg, req_fn_, req_reg_);
+    }
 
     switch (dev_fn) {
         case LUX_FN_READ_INPUT: {
@@ -445,7 +501,7 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
             const uint8_t *data = df + 15;
             if (df_len < (size_t)(15 + vlen)) return;
             process_read_input_(reg, data, vlen);
-            bank_idx_++;
+            if (is_reply) { awaiting_ = false; bank_idx_++; }
             break;
         }
         case LUX_FN_READ_HOLD: {
@@ -454,13 +510,14 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
             const uint8_t *data = df + 15;
             if (df_len < (size_t)(15 + vlen)) return;
             process_read_hold_(reg, data, vlen / 2);
-            bank_idx_++;
+            if (is_reply) { awaiting_ = false; bank_idx_++; }
             break;
         }
         case LUX_FN_WRITE_SINGLE: {
             if (df_len < 16) return;
             uint16_t val = (uint16_t)(df[14] | (df[15] << 8));
             process_write_single_(reg, val);
+            awaiting_ = false;
             break;
         }
         default:
@@ -510,6 +567,7 @@ void LuxpowerSNAComponent::send_read_input_(uint16_t start_reg, uint16_t count) 
     build_read_input_packet_(pkt, dongle_serial_.c_str(),
                              inverter_serial_.c_str(), start_reg, count);
     ESP_LOGD(TAG, "READ_INPUT reg=%u count=%u", start_reg, count);
+    req_fn_ = LUX_FN_READ_INPUT; req_reg_ = start_reg;
     send_bytes_(pkt, 38);
 }
 
@@ -525,6 +583,7 @@ void LuxpowerSNAComponent::send_read_hold_(uint16_t start_reg, uint16_t count) {
     uint16_t crc = crc16_(df, 16);
     pkt[36] = crc & 0xFF; pkt[37] = crc >> 8;
     ESP_LOGD(TAG, "READ_HOLD reg=%u count=%u", start_reg, count);
+    req_fn_ = LUX_FN_READ_HOLD; req_reg_ = start_reg;
     send_bytes_(pkt, 38);
 }
 
@@ -540,6 +599,7 @@ void LuxpowerSNAComponent::send_write_single_(uint16_t reg, uint16_t value) {
     uint16_t crc = crc16_(df, 16);
     pkt[36] = crc & 0xFF; pkt[37] = crc >> 8;
     ESP_LOGI(TAG, "WRITE_SINGLE reg=%u value=%u", reg, value);
+    req_fn_ = LUX_FN_WRITE_SINGLE; req_reg_ = reg;
     send_bytes_(pkt, 38);
 }
 

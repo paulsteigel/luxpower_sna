@@ -551,6 +551,10 @@ class LuxpowerSNAComponent : public Component {
     uint8_t  bank_idx_  = 0;
     bool     awaiting_  = false;
     uint32_t req_sent_ms_ = 0;
+    // The request currently in flight. A reply only advances the poll state
+    // machine when it matches; the dongle also pushes frames nobody asked for.
+    uint8_t  req_fn_  = 0;
+    uint16_t req_reg_ = 0;
 
     static const uint32_t RESPONSE_TIMEOUT_MS = 4000;
 
@@ -570,6 +574,21 @@ class LuxpowerSNAComponent : public Component {
     uint32_t last_hold_poll_ms_  = 0;
     uint32_t last_connect_ms_    = 0;
     bool     initial_hold_done_  = false;
+
+    // ---- Reconnect backoff + session diagnostics ----
+    // The dongle serves ONE TCP client and punishes fast retries, so a session
+    // that dies young doubles the wait before the next attempt.
+    static const uint32_t RECONNECT_BASE_MS     = 10000;
+    static const uint32_t RECONNECT_MAX_MS      = 120000;
+    static const uint32_t SESSION_HEALTHY_MS    = 15000;
+    uint32_t connect_backoff_ms_ = RECONNECT_BASE_MS;
+    uint32_t retry_jitter_ms_    = 0;
+    uint32_t connected_at_ms_    = 0;
+    uint32_t session_frames_     = 0;
+    // Poll live input data first on every new session: a dongle that drops the
+    // session after a few seconds must not spend it all on the hold registers.
+    bool     input_started_session_ = false;
+    void     on_session_lost_(const char *why);
 
     // ---- Receive buffer ----
     uint8_t  recv_buf_[512];
