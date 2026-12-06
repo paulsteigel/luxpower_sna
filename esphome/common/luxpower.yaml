@@ -150,7 +150,7 @@ number:
     # offgrid_discharge_cutoff_soc:
     #   name: "lux_Off-grid Discharge Cut-off SOC"
     charge_voltage:
-      name: "lux_Charge Voltage"
+      name: "lux_${name}_Charge Voltage"
     # discharge_cutoff_voltage:
     #   name: "lux_Discharge Cut-off Voltage"
     # ac_charge_start_soc:
@@ -158,7 +158,7 @@ number:
     # ac_charge_end_soc:
     #   name: "lux_AC Charge End SOC"
     charge_current_limit:
-      name: "lux_Charge Current Limit"
+      name: "lux_${name}_Charge Current Limit"
     discharge_current_limit:
       name: "lux_Discharge Current Limit"
     # grid_peak_shaving_power:
@@ -273,18 +273,18 @@ sensor:
     lux_battery_capacity_ah:
       name: "lux_${name} Battery Capacity Ah"
       entity_category: diagnostic
-    # lux_battery_charge:
-    #   name: "lux_${name} Battery Charge Live"
-    # lux_battery_discharge:
-    #   name: "lux_${name} Battery Discharge Live"
-    # lux_total_battery_charge:
-    #   name: "lux_${name} Battery Charge Total"
-    # lux_total_battery_discharge:
-    #   name: "lux_${name} Battery Discharge Total"
-    # lux_battery_cycle_count:
-    #   name: "lux_${name} Battery Cycle Count"
-    # soh:
-    #   name: "lux_${name} Battery Soh"
+    lux_battery_charge:
+      name: "lux_${name} Battery Charge Live"
+    lux_battery_discharge:
+      name: "lux_${name} Battery Discharge Live"
+    lux_total_battery_charge:
+      name: "lux_${name} Battery Charge Total"
+    lux_total_battery_discharge:
+      name: "lux_${name} Battery Discharge Total"
+    lux_battery_cycle_count:
+      name: "lux_${name} Battery Cycle Count"
+    soh:
+      name: "lux_${name} Battery Soh"
 
     # ── Solar (used by Lovelace) ──
     lux_current_solar_output:
@@ -309,8 +309,8 @@ sensor:
     #   name: "lux_${name} Solar Voltage Array 3 Live"
     # lux_daily_solar_array_3:
     #   name: "lux_${name} Solar Output Array 3 Daily"
-    # lux_total_solar:
-    #   name: "lux_${name} Solar Output Total"
+    lux_total_solar:
+      name: "lux_${name} Solar Output Total"
 
     # ── Home consumption (used by Lovelace) ──
     lux_home_consumption_live:
@@ -319,8 +319,8 @@ sensor:
       name: "lux_${name} Home Consumption Daily"
     p_load_ongrid:
       name: "lux_${name} Power From Inverter To Home Daily"
-    # lux_home_consumption_total:
-    #   name: "lux_${name} Home Consumption Total"
+    lux_home_consumption_total:
+      name: "lux_${name} Home Consumption Total"
     # lux_home_consumption_2_live:
     #   name: "lux_${name} Home Consumption 2 Live"
 
