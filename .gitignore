@@ -6,3 +6,10 @@ esp32_dongle/managed_components/
 # Nhưng GIỮ lại sdkconfig.defaults và partitions.csv
 !esp32_dongle/sdkconfig.defaults
 !esp32_dongle/partitions.csv
+
+# Local helper scripts (not part of the firmware). Do NOT ignore *.py globally:
+# components/*/__init__.py, sensor.py ... are ESPHome component code and must stay tracked.
+__pycache__/
+*.pyc
+/tools/*.py
+/esphome/showcase/*.py
