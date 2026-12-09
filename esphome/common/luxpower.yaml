@@ -163,6 +163,23 @@ number:
       name: "lux_Discharge Current Limit"
     # grid_peak_shaving_power:
     #   name: "lux_Grid Peak Shaving Power"
+    # ── NEW (LuxCloud app 5.0.1), uncomment if needed - each one WRITES to the inverter ──
+    # battery_low_to_utility_voltage:
+    #   name: "lux_${name} Battery Low To Utility Voltage"
+    # battery_low_to_utility_soc:
+    #   name: "lux_${name} Battery Low To Utility SOC"
+    # max_ac_input_power:
+    #   name: "lux_${name} Max AC Input Power"
+    # max_generator_input_power:
+    #   name: "lux_${name} Max Generator Input Power"
+    # max_gen_charge_current:
+    #   name: "lux_${name} Max Generator Charge Current"
+    # equalization_voltage:
+    #   name: "lux_${name} Equalization Voltage"
+    # equalization_period:
+    #   name: "lux_${name} Equalization Period"
+    # equalization_time:
+    #   name: "lux_${name} Equalization Time"
 
 # ── Button ────────────────────────────────────────────────────
 button:
@@ -229,6 +246,19 @@ switch:
     #   name: "lux_${name} Take Load Together"
     # grid_on_power_ss:
     #   name: "lux_${name} Grid On Power SS"
+    # ── NEW (reg 110 bits, LuxCloud app 5.0.1) - each one WRITES to the inverter ──
+    # pv_grid_off:
+    #   name: "lux_${name} PV Grid Off"
+    # run_without_grid:
+    #   name: "lux_${name} Run Without Grid"
+    # micro_grid:
+    #   name: "lux_${name} Micro Grid"
+    # battery_shared:
+    #   name: "lux_${name} Battery Shared"
+    # buzzer_enable:
+    #   name: "lux_${name} Buzzer"
+    # green_mode:
+    #   name: "lux_${name} Green Mode"
 
 # ── Sensors ───────────────────────────────────────────────────
 sensor:
@@ -399,3 +429,161 @@ sensor:
       name: "lux_${name} Scan Status"
       icon: "mdi:magnify"
       entity_category: diagnostic
+
+  # ── NEW: hold-register views, READ-ONLY (LuxCloud app 5.0.1, see docs/luxcloud-app-vs-repo.md) ──
+  # Only display what the hub already caches from the hold poll: no extra traffic,
+  # no write path. Each enabled one is one more MQTT entity (heap!), so only the
+  # important ones are on; uncomment the rest if needed.
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    hold_work_mode:
+      name: "lux_${name} Work Mode"
+      entity_category: diagnostic
+    hold_ac_charge_type:
+      name: "lux_${name} AC Charge Type"
+      entity_category: diagnostic
+    hold_discharge_control_type:
+      name: "lux_${name} Discharge Control Type"
+      entity_category: diagnostic
+    hold_on_grid_eod_type:
+      name: "lux_${name} On Grid EOD Type"
+      entity_category: diagnostic
+    hold_pv_input_mode:
+      name: "lux_${name} PV Input Mode"
+      entity_category: diagnostic
+    hold_battery_type:
+      name: "lux_${name} Battery Type"
+      entity_category: diagnostic
+    hold_ac_charge_start_1:
+      name: "lux_${name} AC Charge Start 1"
+      entity_category: diagnostic
+    hold_ac_charge_end_1:
+      name: "lux_${name} AC Charge End 1"
+      entity_category: diagnostic
+    hold_forced_charge_start_1:
+      name: "lux_${name} Forced Charge Start 1"
+      entity_category: diagnostic
+    hold_forced_charge_end_1:
+      name: "lux_${name} Forced Charge End 1"
+      entity_category: diagnostic
+    hold_forced_discharge_start_1:
+      name: "lux_${name} Forced Discharge Start 1"
+      entity_category: diagnostic
+    hold_forced_discharge_end_1:
+      name: "lux_${name} Forced Discharge End 1"
+      entity_category: diagnostic
+    # ── Uncomment if needed ──
+    # hold_battery_nominal_voltage:
+    #   name: "lux_${name} Battery Nominal Voltage"
+    #   entity_category: diagnostic
+    # hold_battery_capacity:
+    #   name: "lux_${name} Battery Capacity Setting"
+    #   entity_category: diagnostic
+    # hold_max_ac_input_power:
+    #   name: "lux_${name} Max AC Input Power Setting"
+    #   entity_category: diagnostic
+    # hold_eps_voltage_set:            # raw = volts (verified 230)
+    #   name: "lux_${name} EPS Voltage Setting"
+    #   entity_category: diagnostic
+    # hold_eps_frequency_set:          # raw = Hz (verified 50)
+    #   name: "lux_${name} EPS Frequency Setting"
+    #   entity_category: diagnostic
+    # hold_lithium_battery_brand:      # "n/a" unless the battery type is Lithium
+    #   name: "lux_${name} Lithium Battery Brand"
+    #   entity_category: diagnostic
+    # hold_lead_acid_capacity:         # "n/a" unless the battery type is Lead-acid
+    #   name: "lux_${name} Lead-acid Capacity"
+    #   entity_category: diagnostic
+    # hold_pv_start_voltage:
+    #   name: "lux_${name} PV Start Voltage"
+    #   entity_category: diagnostic
+    # hold_floating_voltage:
+    #   name: "lux_${name} Floating Voltage"
+    #   entity_category: diagnostic
+    # hold_spec_load_compensate:
+    #   name: "lux_${name} Spec Load Compensate"
+    #   entity_category: diagnostic
+    # hold_rule:
+    #   name: "lux_${name} Grid Rule"
+    #   entity_category: diagnostic
+    # hold_equalization_voltage:
+    #   name: "lux_${name} Equalization Voltage Setting"
+    #   entity_category: diagnostic
+    # hold_equalization_period:
+    #   name: "lux_${name} Equalization Period Setting"
+    #   entity_category: diagnostic
+    # hold_equalization_time:
+    #   name: "lux_${name} Equalization Time Setting"
+    #   entity_category: diagnostic
+    # hold_battery_low_to_utility_voltage:
+    #   name: "lux_${name} Battery Low To Utility Voltage Setting"
+    #   entity_category: diagnostic
+    # hold_battery_low_to_utility_soc:
+    #   name: "lux_${name} Battery Low To Utility SOC Setting"
+    #   entity_category: diagnostic
+    # hold_max_generator_input_power:
+    #   name: "lux_${name} Max Generator Input Power Setting"
+    #   entity_category: diagnostic
+    # hold_max_gen_charge_current:
+    #   name: "lux_${name} Max Generator Charge Current Setting"
+    #   entity_category: diagnostic
+    # hold_output_configuration:
+    #   name: "lux_${name} Output Configuration"
+    #   entity_category: diagnostic
+    # hold_line_mode_input:
+    #   name: "lux_${name} Line Mode Input"
+    #   entity_category: diagnostic
+    # hold_model_low:
+    #   name: "lux_${name} Model Low"
+    #   entity_category: diagnostic
+    # hold_model_high:
+    #   name: "lux_${name} Model High"
+    #   entity_category: diagnostic
+    # Slots 2 and 3 of every time window (same pattern, 3 slots each):
+    # hold_ac_charge_start_2 / _end_2 / _start_3 / _end_3
+    # hold_forced_charge_start_2 / _end_2 / _start_3 / _end_3
+    # hold_forced_discharge_start_2 / _end_2 / _start_3 / _end_3
+    # hold_ac_first_start_1 / _end_1 / _start_2 / _end_2 / _start_3 / _end_3
+
+# ── NEW: hold flag bits, READ-ONLY (all off; at least one key is needed to enable the block) ──
+# binary_sensor:
+#   - platform: luxpower_sna
+#     luxpower_sna_id: lux_hub
+#     flag_green_mode:          {name: "lux_${name} Green Mode Flag"}
+#     flag_buzzer:              {name: "lux_${name} Buzzer Flag"}
+#     flag_run_without_grid:    {name: "lux_${name} Run Without Grid Flag"}
+#     flag_pv_grid_off:         {name: "lux_${name} PV Grid Off Flag"}
+#     flag_micro_grid:          {name: "lux_${name} Micro Grid Flag"}
+#     flag_battery_shared:      {name: "lux_${name} Battery Shared Flag"}
+#     flag_charge_last:         {name: "lux_${name} Charge Last Flag"}
+#     flag_take_load_together:  {name: "lux_${name} Take Load Together Flag"}
+#     flag_eps_enable:          {name: "lux_${name} EPS Enable Flag"}
+#     flag_ac_charge:           {name: "lux_${name} AC Charge Flag"}
+#     flag_standby:             {name: "lux_${name} Standby Flag"}
+#     flag_forced_discharge:    {name: "lux_${name} Forced Discharge Flag"}
+#     flag_forced_charge:       {name: "lux_${name} Forced Charge Flag"}
+#     flag_feed_in_grid:        {name: "lux_${name} Feed In Grid Flag"}
+
+# ── NEW: WRITE-CAPABLE selects (all off on purpose: each one writes to the real inverter) ──
+# Enable one at a time and test with the inverter in a safe state.
+# select:
+#   - platform: luxpower_sna
+#     luxpower_sna_id: lux_hub
+#     work_mode:              {name: "lux_${name} Work Mode Select"}           # reg 110 bit 11
+#     ac_charge_type:         {name: "lux_${name} AC Charge Type Select"}      # reg 120 bits 1-3
+#     discharge_control_type: {name: "lux_${name} Discharge Control Select"}   # reg 120 bits 4-5
+#     on_grid_eod_type:       {name: "lux_${name} On Grid EOD Type Select"}    # reg 120 bit 6
+#     pv_input_mode:          {name: "lux_${name} PV Input Mode Select"}       # reg 20
+#     # Battery model bits live in reg 0 (HOLD_MODEL, shared with power rating / meter bits;
+#     # the component does read-modify-write of only these bits). Brand/capacity are refused
+#     # unless the battery type already matches (Lithium / Lead-acid): change the type first.
+#     battery_type:           {name: "lux_${name} Battery Type Select"}        # reg 0 bits 8-9
+#     lithium_battery_brand:  {name: "lux_${name} Lithium Brand Select"}       # reg 0 bits 10-14
+#     lead_acid_capacity:     {name: "lux_${name} Lead-acid Capacity Select"}  # reg 0 bits 10-14
+
+# ── Time slots (writable, existing platform) ──
+# time:
+#   - platform: luxpower_sna
+#     luxpower_sna_id: lux_hub
+#     name: "lux_${name} AC Charge Start 1"
+#     register: 68

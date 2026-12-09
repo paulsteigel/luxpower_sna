@@ -144,6 +144,9 @@ void LuxpowerSNAComponent::loop() {
         return;
     }
 
+    // ── Queued hold-view publishing, a few entities per tick ──────────────
+    run_hold_notify_slice_();
+
     // ── Handle disconnection / reconnect ──────────────────────────────────
     if (state_ == State::DISCONNECTED) {
         if (now - last_connect_ms_ >= connect_backoff_ms_ + retry_jitter_ms_) {
@@ -170,7 +173,12 @@ void LuxpowerSNAComponent::loop() {
 
     // ── Connected – receive data first (always) ───────────────────────────
     try_recv_();
-    while (try_process_packet_()) {}
+    // Time-boxed: a burst of dongle frames (each one publishes dozens of sensors)
+    // must not hold loop() for long. Leftover frames wait in recv_buf_ for the
+    // next tick (try_recv_ never reads more than the free space, so nothing is lost).
+    while (try_process_packet_()) {
+        if ((uint32_t)(esphome::millis() - now) >= 8) break;
+    }
 
     // ── Response timeout guard ────────────────────────────────────────────
     if (awaiting_ && (now - req_sent_ms_ > RESPONSE_TIMEOUT_MS)) {
@@ -236,7 +244,7 @@ void LuxpowerSNAComponent::loop() {
         }
 
         case State::POLLING_HOLD: {
-            if (bank_idx_ < 6) {
+            if (bank_idx_ < (hold_dump_ ? 7 : 6)) {   // block 240-279 only while dumping
                 send_read_hold_(bank_idx_ * 40);
                 awaiting_ = true;
                 req_sent_ms_ = now;
@@ -319,7 +327,7 @@ bool LuxpowerSNAComponent::check_connect_() {
     FD_SET(sock_fd_, &efds);
     struct timeval tv{0, 0};
 
-    int ret = select(sock_fd_ + 1, nullptr, &wfds, &efds, &tv);
+    int ret = ::select(sock_fd_ + 1, nullptr, &wfds, &efds, &tv);
     if (ret < 0) {
         ESP_LOGE(TAG, "select() error %d during connect check", errno);
         close_socket_();
@@ -392,19 +400,20 @@ void LuxpowerSNAComponent::try_recv_() {
     FD_ZERO(&rfds);
     FD_SET(sock_fd_, &rfds);
     struct timeval tv{0, 0};
-    if (select(sock_fd_ + 1, &rfds, nullptr, nullptr, &tv) <= 0) return;
+    if (::select(sock_fd_ + 1, &rfds, nullptr, nullptr, &tv) <= 0) return;
 
     // Drain what is available (up to 4 reads) so a burst of dongle frames
     // (it pushes the hold bank by itself) does not queue across loop ticks.
     for (int i = 0; i < 4 && sock_fd_ >= 0; i++) {
         uint8_t tmp[256];
-        int n = recv(sock_fd_, tmp, sizeof(tmp), 0);
+        const size_t space = sizeof(recv_buf_) - recv_buf_len_;
+        if (space == 0) break;                       // wait until frames are processed
+        const size_t want = space < sizeof(tmp) ? space : sizeof(tmp);
+        int n = recv(sock_fd_, tmp, want, 0);
         if (n > 0) {
-            size_t space = sizeof(recv_buf_) - recv_buf_len_;
-            size_t copy_n = (size_t)n < space ? (size_t)n : space;
-            memcpy(recv_buf_ + recv_buf_len_, tmp, copy_n);
-            recv_buf_len_ += copy_n;
-            if ((size_t) n < sizeof(tmp)) break;
+            memcpy(recv_buf_ + recv_buf_len_, tmp, (size_t) n);
+            recv_buf_len_ += (size_t) n;
+            if ((size_t) n < want) break;
         } else if (n == 0) {
             on_session_lost_("Connection closed by remote");
             return;
@@ -658,7 +667,9 @@ void LuxpowerSNAComponent::process_read_input_(uint16_t start_reg,
             break;
         }
         default:
-            ESP_LOGW(TAG, "Unknown INPUT bank start_reg=%u", start_reg);
+            // The dongle also pushes its native 127-register blocks (start 127, 254)
+            // every few minutes; they are not decoded, so keep them off the WARN log.
+            ESP_LOGD(TAG, "Unknown INPUT bank start_reg=%u", start_reg);
             break;
     }
 }
@@ -667,25 +678,140 @@ void LuxpowerSNAComponent::process_read_hold_(uint16_t start_reg,
                                               const uint8_t *data, uint8_t count) {
     for (uint8_t i = 0; i < count; i++) {
         uint16_t reg = start_reg + i;
-        if (reg >= 240) break;
-        hold_regs_[reg] = (uint16_t)(data[i*2] | (data[i*2+1] << 8));
+        if (reg >= 280) break;
+        uint16_t val = (uint16_t)(data[i*2] | (data[i*2+1] << 8));
+        if (hold_dump_ && hold_ready(reg) && hold_regs_[reg] != val) {
+            ESP_LOGW("luxpower_sna.dump", "HOLD CHANGED reg %u: 0x%04X -> 0x%04X (%u -> %u)",
+                     reg, hold_regs_[reg], val, hold_regs_[reg], val);
+        }
+        hold_regs_[reg] = val;
+        hold_seen_[reg >> 3] |= (uint8_t)(1u << (reg & 7));
+    }
+    if (hold_dump_) {
+        // print a block as rows of 16 registers (hex): first time, then every 5 min
+        uint16_t first = start_reg, last = (uint16_t)(start_reg + count);
+        if (last > 280) last = 280;
+        if (hold_dump_due_(first)) {
+            for (uint16_t r = first; r < last; r += 16) {
+                char line[16 * 5 + 1]; line[0] = 0; size_t n = 0;
+                for (uint16_t k = r; k < r + 16 && k < last; k++)
+                    n += snprintf(line + n, sizeof(line) - n, "%04X ", hold_regs_[k]);
+                ESP_LOGW("luxpower_sna.dump", "HOLDDUMP %3u: %s", r, line);
+            }
+            hold_dumped_mark_(first);
+        }
     }
     ESP_LOGD(TAG, "READ_HOLD reg=%u count=%u cached", start_reg, count);
 }
 
 void LuxpowerSNAComponent::process_write_single_(uint16_t reg, uint16_t value) {
     ESP_LOGI(TAG, "WRITE_SINGLE confirmed reg=%u value=%u", reg, value);
-    if (reg < 240) {
+    if (reg < 280) {
         hold_regs_[reg] = value;
+        hold_seen_[reg >> 3] |= (uint8_t)(1u << (reg & 7));
         notify_hold_listeners_();
     }
     state_ = State::IDLE;
 }
 
 void LuxpowerSNAComponent::notify_hold_listeners_() {
-    for (auto *sw  : switches_) sw->on_hold_update(hold_regs_);
-    for (auto *num : numbers_)  num->on_hold_update(hold_regs_);
-    for (auto *t   : times_)    t->on_hold_update(hold_regs_);
+    // Publishing every hold view (switches, numbers, selects, ~100 sensors) in one
+    // go meant 100+ MQTT publishes inside a single loop() pass every hold poll,
+    // which stalls when the MQTT task holds its lock ("luxpower_sna took a long
+    // time"). Nothing changed in the registers most of the time, so skip then, and
+    // spread the work over several ticks when something did.
+    const uint32_t now = esphome::millis();
+    const bool unchanged = hold_notified_once_
+        && memcmp(hold_notified_regs_, hold_regs_, sizeof(hold_regs_)) == 0
+        && memcmp(hold_notified_seen_, hold_seen_, sizeof(hold_seen_)) == 0
+        && (uint32_t)(now - hold_notified_at_ms_) < HOLD_REFRESH_MS;
+    if (unchanged) return;
+    memcpy(hold_notified_regs_, hold_regs_, sizeof(hold_regs_));
+    memcpy(hold_notified_seen_, hold_seen_, sizeof(hold_seen_));
+    hold_notified_once_  = true;
+    hold_notified_at_ms_ = now;
+    hold_notify_pending_ = true;
+    hold_notify_stage_   = 0;
+    hold_notify_idx_     = 0;
+}
+
+void LuxpowerSNAComponent::run_hold_notify_slice_() {
+    if (!hold_notify_pending_) return;
+    const uint32_t t0 = esphome::millis();
+    for (int n = 0; n < 12; n++) {
+        if (!step_hold_notify_()) break;
+        if ((uint32_t)(esphome::millis() - t0) >= 5) break;   // time budget per tick
+    }
+}
+
+// One entity per call. Returns false once everything has been published.
+bool LuxpowerSNAComponent::step_hold_notify_() {
+    const size_t i = hold_notify_idx_;
+    switch (hold_notify_stage_) {
+        case 0:
+            if (i < switches_.size()) { switches_[i]->on_hold_update(hold_regs_); hold_notify_idx_++; return true; }
+            break;
+        case 1:
+            if (i < numbers_.size())  { numbers_[i]->on_hold_update(hold_regs_);  hold_notify_idx_++; return true; }
+            break;
+        case 2:
+            if (i < times_.size())    { times_[i]->on_hold_update(hold_regs_);    hold_notify_idx_++; return true; }
+            break;
+        case 3:
+            if (i < selects_.size())  { selects_[i]->on_hold_update(hold_regs_);  hold_notify_idx_++; return true; }
+            break;
+        case 4:
+            if (i < hold_sensors_.size()) {
+                hold_notify_idx_++;
+                // Read-only views: skip registers the inverter has not answered yet
+                auto &b = hold_sensors_[i];
+                if (b.sensor && hold_ready(b.reg)) {
+                    uint16_t raw = hold_regs_[b.reg];
+                    float v = b.is_signed ? (float)(int16_t)raw : (float)((raw & b.mask) >> b.shift);
+                    b.sensor->publish_state(v * b.scale);
+                }
+                return true;
+            }
+            break;
+        case 5:
+            if (i < hold_texts_.size()) {
+                hold_notify_idx_++;
+                auto &b = hold_texts_[i];
+                if (b.sensor && hold_ready(b.reg)) {
+                    uint16_t raw = hold_regs_[b.reg];
+                    char buf[24];
+                    if (b.time) {
+                        unsigned hh = raw & 0xFF, mm = (raw >> 8) & 0xFF;
+                        if (hh > 23 || mm > 59) snprintf(buf, sizeof(buf), "--:--");
+                        else snprintf(buf, sizeof(buf), "%02u:%02u", hh, mm);
+                        b.sensor->publish_state(buf);
+                    } else if ((raw & b.req_mask) != b.req_value) {
+                        b.sensor->publish_state("n/a");
+                    } else {
+                        unsigned v = (raw & b.mask) >> b.shift;
+                        if (v < b.options.size()) b.sensor->publish_state(b.options[v]);
+                        else { snprintf(buf, sizeof(buf), "unknown (%u)", v); b.sensor->publish_state(buf); }
+                    }
+                }
+                return true;
+            }
+            break;
+        case 6:
+            if (i < hold_flags_.size()) {
+                hold_notify_idx_++;
+                auto &b = hold_flags_[i];
+                if (b.sensor && hold_ready(b.reg))
+                    b.sensor->publish_state((hold_regs_[b.reg] & b.mask) == b.mask);
+                return true;
+            }
+            break;
+        default:
+            hold_notify_pending_ = false;
+            return false;
+    }
+    hold_notify_stage_++;
+    hold_notify_idx_ = 0;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -835,6 +961,11 @@ void LuxpowerSNAComponent::process_bank4_(const Bank4 &d) {
 // ---------------------------------------------------------------------------
 void LuxpowerSNASwitch::write_state(bool state) {
     if (!parent_) return;
+    // Read-modify-write: without a real reading the other bits would be zeroed.
+    if (!parent_->hold_ready(register_addr_)) {
+        ESP_LOGW(TAG, "Switch reg %u: hold register not read yet, refusing to write", register_addr_);
+        return;
+    }
     uint16_t cur = parent_->get_hold_register(register_addr_);
     uint16_t new_val = state ? (cur | bitmask_) : (cur & ~bitmask_);
     parent_->queue_write(register_addr_, new_val);
@@ -883,6 +1014,46 @@ void LuxpowerSNANumber::on_hold_update(const uint16_t *hold_regs) {
     if (displayed < min_v) displayed = min_v;
     if (displayed > max_v) displayed = max_v;
     publish_state(displayed);
+}
+
+// ---------------------------------------------------------------------------
+// LuxpowerSNASelect
+// ---------------------------------------------------------------------------
+void LuxpowerSNASelect::control(size_t index) {
+    if (!parent_) return;
+    if (!parent_->hold_ready(register_addr_)) {
+        ESP_LOGW(TAG, "Select reg %u: hold register not read yet, refusing to write", register_addr_);
+        return;
+    }
+    uint16_t cur = parent_->get_hold_register(register_addr_);
+    if ((cur & req_mask_) != req_value_) {
+        ESP_LOGW(TAG, "Select reg %u: precondition not met (reg=%04X mask=%04X need=%04X), refusing to write",
+                 register_addr_, cur, req_mask_, req_value_);
+        return;
+    }
+    uint16_t field = values_.empty() ? (uint16_t)index : (index < values_.size() ? values_[index] : 0xFFFF);
+    if (field == 0xFFFF || ((field << bitshift_) & ~bitmask_)) {
+        ESP_LOGW(TAG, "Select reg %u: option %u does not fit the field, refusing to write",
+                 register_addr_, (unsigned)index);
+        return;
+    }
+    uint16_t new_val = (cur & ~bitmask_) | ((field << bitshift_) & bitmask_);
+    ESP_LOGI(TAG, "Select reg %u: %04X -> %04X (option %u, field %u)", register_addr_, cur, new_val,
+             (unsigned)index, (unsigned)field);
+    parent_->queue_write(register_addr_, new_val);
+    publish_state(index);
+}
+
+void LuxpowerSNASelect::on_hold_update(const uint16_t *hold_regs) {
+    if (register_addr_ >= 240 || !parent_ || !parent_->hold_ready(register_addr_)) return;
+    if ((hold_regs[register_addr_] & req_mask_) != req_value_) return;   // field means something else now
+    uint16_t field = (uint16_t)((hold_regs[register_addr_] & bitmask_) >> bitshift_);
+    size_t idx = field;
+    if (!values_.empty()) {
+        idx = values_.size();
+        for (size_t i = 0; i < values_.size(); i++) if (values_[i] == field) { idx = i; break; }
+    }
+    if (idx < this->traits.get_options().size()) publish_state(idx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1070,7 +1241,7 @@ bool LuxpowerSNAComponent::probe_lux_(const char *ip, uint16_t port) {
     FD_ZERO(&wfds); FD_ZERO(&efds);
     FD_SET(fd, &wfds); FD_SET(fd, &efds);
     struct timeval tv{0, 800000};
-    if (select(fd + 1, nullptr, &wfds, &efds, &tv) <= 0 || !FD_ISSET(fd, &wfds)) {
+    if (::select(fd + 1, nullptr, &wfds, &efds, &tv) <= 0 || !FD_ISSET(fd, &wfds)) {
         close(fd);
         return false;
     }
@@ -1100,7 +1271,7 @@ bool LuxpowerSNAComponent::probe_lux_(const char *ip, uint16_t port) {
         FD_ZERO(&rfds);
         FD_SET(fd, &rfds);
         struct timeval rt{0, 100000};
-        int s = select(fd + 1, &rfds, nullptr, nullptr, &rt);
+        int s = ::select(fd + 1, &rfds, nullptr, nullptr, &rt);
         if (s < 0) break;
         if (s == 0) continue;
 
@@ -1231,7 +1402,7 @@ void LuxpowerSNAComponent::do_scan_(uint8_t a, uint8_t b, uint8_t c,
 
         // ---- Wait once for the whole batch --------------------------------
         struct timeval tv{0, (long)(LUX_SCAN_CONNECT_TIMEOUT * 1000)};
-        select(maxfd + 1, nullptr, &wfds, &efds, &tv);
+        ::select(maxfd + 1, nullptr, &wfds, &efds, &tv);
 
         uint8_t candidates[LUX_SCAN_BATCH];
         uint8_t nc = 0;

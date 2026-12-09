@@ -23,6 +23,7 @@ from esphome.const import (
 )
 
 from . import LUXPOWER_SNA_COMPONENT_SCHEMA, CONF_LUXPOWER_SNA_ID
+from . import battery_codes as bc
 
 # Maps YAML key → C++ setter suffix (both identical here)
 YAML_TO_C = {
@@ -131,6 +132,59 @@ YAML_TO_C = {
 }
 
 TEXT_SENSORS = {"lux_status_text", "lux_battery_status_text", "scan_status_text"}
+
+# ---------------------------------------------------------------------------
+# READ-ONLY views of HOLD registers (found by reverse engineering the LuxCloud
+# app 5.0.1, see docs/luxcloud-app-vs-repo.md). They only read the hold cache
+# that the hub already polls, so they add NO extra traffic and have NO write path.
+# ---------------------------------------------------------------------------
+# key: (register, mask, shift, scale, signed, unit, device_class, decimals, icon)
+HOLD_NUM = {
+    "hold_pv_start_voltage":            (22,  0xFFFF, 0, 0.1, False, UNIT_VOLT,    DEVICE_CLASS_VOLTAGE, 1, "mdi:solar-power"),
+    "hold_eps_voltage_set":             (90,  0xFFFF, 0, 1.0, False, UNIT_VOLT,    DEVICE_CLASS_VOLTAGE, 0, "mdi:power-plug-battery"),   # verified: raw 230
+    "hold_eps_frequency_set":           (91,  0xFFFF, 0, 1.0, False, UNIT_HERTZ,   DEVICE_CLASS_FREQUENCY, 0, "mdi:sine-wave"),            # verified: raw 50
+    "hold_output_configuration":        (145, 0xFFFF, 0, 1.0, False, None,         None,                 0, "mdi:cog-outline"),
+    "hold_line_mode_input":             (146, 0xFFFF, 0, 1.0, False, None,         None,                 0, "mdi:cog-outline"),
+    "hold_battery_capacity":            (147, 0xFFFF, 0, 1.0, False, "Ah",         None,                 0, "mdi:battery-heart-variant"),
+    "hold_battery_nominal_voltage":     (148, 0xFFFF, 0, 0.1, False, UNIT_VOLT,    DEVICE_CLASS_VOLTAGE, 1, "mdi:battery"),
+    "hold_floating_voltage":            (144, 0xFFFF, 0, 0.1, False, UNIT_VOLT,    DEVICE_CLASS_VOLTAGE, 1, "mdi:battery-charging-high"),  # app: HOLD_FLOATING_VOLTAGE (CipherSuite const in jadx)
+    "hold_spec_load_compensate":        (137, 0xFFFF, 0, 1.0, False, UNIT_WATT,    DEVICE_CLASS_POWER,   0, "mdi:scale-balance"),          # app: HOLD_SPEC_LOAD_COMPENSATE, unit unverified
+    "hold_rule":                        (0,   0x001F, 0, 1.0, False, None,         None,                 0, "mdi:earth"),                 # MODEL_BIT_RULE = reg 0 bits 0-4 (0 = EU General 50Hz)
+    "hold_equalization_voltage":        (149, 0xFFFF, 0, 0.1, False, UNIT_VOLT,    DEVICE_CLASS_VOLTAGE, 1, "mdi:battery-sync"),
+    "hold_equalization_period":         (150, 0xFFFF, 0, 1.0, False, "d",          None,                 0, "mdi:calendar-sync"),
+    "hold_equalization_time":           (151, 0xFFFF, 0, 1.0, False, "h",          None,                 0, "mdi:timer-outline"),
+    "hold_battery_low_to_utility_voltage": (166, 0xFFFF, 0, 0.1, False, UNIT_VOLT, DEVICE_CLASS_VOLTAGE, 1, "mdi:battery-alert"),
+    "hold_battery_low_to_utility_soc":  (167, 0xFFFF, 0, 1.0, False, UNIT_PERCENT, None,                 0, "mdi:battery-alert"),
+    "hold_max_ac_input_power":          (176, 0xFFFF, 0, 100.0, False, UNIT_WATT,    DEVICE_CLASS_POWER,   0, "mdi:transmission-tower-import"),
+    "hold_max_generator_input_power":   (177, 0xFFFF, 0, 1.0, False, UNIT_WATT,    DEVICE_CLASS_POWER,   0, "mdi:engine"),
+    "hold_max_gen_charge_current":      (198, 0xFFFF, 0, 1.0, False, UNIT_AMPERE,  DEVICE_CLASS_CURRENT, 0, "mdi:engine"),
+    "hold_model_low":                   (0,   0xFFFF, 0, 1.0, False, None,         None,                 0, "mdi:identifier"),
+    "hold_model_high":                  (1,   0xFFFF, 0, 1.0, False, None,         None,                 0, "mdi:identifier"),
+}
+
+# key: (register, mask, shift, [option text, index == field value], icon[, require_mask, require_value])
+HOLD_ENUM = {
+    "hold_work_mode":              (110, 0x0800, 11, ["Self Consumption", "Charge First"], "mdi:cog-transfer"),
+    "hold_ac_charge_type":         (120, 0x000E, 1,  ["Disable", "Time", "Battery Voltage", "Battery SOC",
+                                                      "Battery Voltage and Time", "Battery SOC and Time"], "mdi:transmission-tower-import"),
+    "hold_discharge_control_type": (120, 0x0030, 4,  ["Voltage", "SOC", "SOC and Voltage"], "mdi:battery-arrow-down"),
+    "hold_on_grid_eod_type":       (120, 0x0040, 6,  ["Voltage", "SOC"], "mdi:battery-arrow-down-outline"),
+    "hold_pv_input_mode":          (20,  0xFFFF, 0,  ["No PV Panel", "PV1 Only", "PV2 Only",
+                                                      "PV1, PV2 Same Panel String", "PV1, PV2 Different Panel String"], "mdi:solar-panel"),
+    # Reg 0 (HOLD_MODEL): battery type, and the bit 10-14 field read as brand or capacity per type
+    "hold_battery_type":           (bc.BAT_TYPE_REG, bc.BAT_TYPE_MASK, bc.BAT_TYPE_SHIFT, bc.BAT_TYPE_OPTIONS, "mdi:battery-unknown"),
+    "hold_lithium_battery_brand":  (bc.BAT_TYPE_REG, bc.BAT_FIELD_MASK, bc.BAT_FIELD_SHIFT, bc.LITHIUM_TEXT, "mdi:battery-check",
+                                    bc.BAT_TYPE_MASK, bc.BAT_TYPE_LITHIUM),
+    "hold_lead_acid_capacity":     (bc.BAT_TYPE_REG, bc.BAT_FIELD_MASK, bc.BAT_FIELD_SHIFT, bc.LEAD_ACID_OPTIONS, "mdi:car-battery",
+                                    bc.BAT_TYPE_MASK, bc.BAT_TYPE_LEAD_ACID),
+}
+
+# key: (register, icon)   value = low byte hour, high byte minute
+HOLD_TIME = {}
+for _name, _base in (("ac_charge", 68), ("forced_charge", 76), ("forced_discharge", 84), ("ac_first", 152)):
+    for _slot in range(3):
+        HOLD_TIME[f"hold_{_name}_start_{_slot + 1}"] = (_base + 2 * _slot,     "mdi:clock-start")
+        HOLD_TIME[f"hold_{_name}_end_{_slot + 1}"]   = (_base + 2 * _slot + 1, "mdi:clock-end")
 
 M = STATE_CLASS_MEASUREMENT
 TI = STATE_CLASS_TOTAL_INCREASING
@@ -252,6 +306,18 @@ SENSOR_TYPES = {
     "e_load_all_l":  sensor.sensor_schema(unit_of_measurement=UNIT_KILOWATT_HOURS, device_class=DEVICE_CLASS_ENERGY, state_class=TI, accuracy_decimals=1),
 }
 
+for _k, (_r, _m, _sh, _sc, _sg, _unit, _dc, _dec, _icon) in HOLD_NUM.items():
+    _kw = dict(accuracy_decimals=_dec, icon=_icon, state_class=M)
+    if _unit is not None:
+        _kw["unit_of_measurement"] = _unit
+    if _dc is not None:
+        _kw["device_class"] = _dc
+    SENSOR_TYPES[_k] = sensor.sensor_schema(**_kw)
+for _k, (_r, _m, _sh, _opts, _icon, *_x) in HOLD_ENUM.items():
+    SENSOR_TYPES[_k] = text_sensor.text_sensor_schema(icon=_icon)
+for _k, (_r, _icon) in HOLD_TIME.items():
+    SENSOR_TYPES[_k] = text_sensor.text_sensor_schema(icon=_icon)
+
 CONFIG_SCHEMA = cv.All(
     LUXPOWER_SNA_COMPONENT_SCHEMA.extend(
         {cv.Optional(k): v for k, v in SENSOR_TYPES.items()}
@@ -272,3 +338,20 @@ async def to_code(config):
         else:
             sens = await sensor.new_sensor(conf)
         cg.add(getattr(hub, f"set_{c_name}_sensor")(sens))
+
+    # ---- read-only hold-register views ----
+    for key, (reg, mask, shift, scale, signed, *_rest) in HOLD_NUM.items():
+        if key in config:
+            sens = await sensor.new_sensor(config[key])
+            cg.add(hub.add_hold_sensor(sens, reg, mask, shift, scale, signed))
+    for key, (reg, mask, shift, opts, _icon, *req) in HOLD_ENUM.items():
+        if key in config:
+            sens = await text_sensor.new_text_sensor(config[key])
+            if req:
+                cg.add(hub.add_hold_text(sens, reg, mask, shift, opts, req[0], req[1]))
+            else:
+                cg.add(hub.add_hold_text(sens, reg, mask, shift, opts))
+    for key, (reg, _icon) in HOLD_TIME.items():
+        if key in config:
+            sens = await text_sensor.new_text_sensor(config[key])
+            cg.add(hub.add_hold_time(sens, reg))

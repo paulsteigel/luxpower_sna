@@ -1,4 +1,4 @@
-# jk_bms_cells_16_slow.yaml - same sensors as jk_bms_cells_16.yaml, throttled to 15 s
+# jk_bms_cells_16_slow.yaml - same sensors as jk_bms_cells_16.yaml, throttled (staggered 20..39 s)
 # ============================================================
 # jk_bms_cells_16.yaml
 # ============================================================
@@ -7,64 +7,64 @@ sensor:
     cell_voltage_1:
       name: "${name} cell voltage 1"
       filters:
-        - throttle: 15s
+        - throttle: 30s
     cell_voltage_2:
       name: "${name} cell voltage 2"
       filters:
-        - throttle: 15s
+        - throttle: 37s
     cell_voltage_3:
       name: "${name} cell voltage 3"
       filters:
-        - throttle: 15s
+        - throttle: 24s
     cell_voltage_4:
       name: "${name} cell voltage 4"
       filters:
-        - throttle: 15s
+        - throttle: 31s
     cell_voltage_5:
       name: "${name} cell voltage 5"
       filters:
-        - throttle: 15s
+        - throttle: 38s
     cell_voltage_6:
       name: "${name} cell voltage 6"
       filters:
-        - throttle: 15s
+        - throttle: 25s
     cell_voltage_7:
       name: "${name} cell voltage 7"
       filters:
-        - throttle: 15s
+        - throttle: 32s
     cell_voltage_8:
       name: "${name} cell voltage 8"
       filters:
-        - throttle: 15s
+        - throttle: 39s
     cell_voltage_9:
       name: "${name} cell voltage 9"
       filters:
-        - throttle: 15s
+        - throttle: 26s
     cell_voltage_10:
       name: "${name} cell voltage 10"
       filters:
-        - throttle: 15s
+        - throttle: 33s
     cell_voltage_11:
       name: "${name} cell voltage 11"
       filters:
-        - throttle: 15s
+        - throttle: 20s
     cell_voltage_12:
       name: "${name} cell voltage 12"
       filters:
-        - throttle: 15s
+        - throttle: 27s
     cell_voltage_13:
       name: "${name} cell voltage 13"
       filters:
-        - throttle: 15s
+        - throttle: 34s
     cell_voltage_14:
       name: "${name} cell voltage 14"
       filters:
-        - throttle: 15s
+        - throttle: 21s
     cell_voltage_15:
       name: "${name} cell voltage 15"
       filters:
-        - throttle: 15s
+        - throttle: 28s
     cell_voltage_16:
       name: "${name} cell voltage 16"
       filters:
-        - throttle: 15s
+        - throttle: 35s

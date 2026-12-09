@@ -12,8 +12,11 @@ namespace ddns_async {
 //
 // ESPHome's http_request.get is synchronous: DNS + connect + reply (~0.7 s,
 // up to the timeout) stall jk_modbus, CAN and MQTT. Here the request runs in a
-// short-lived FreeRTOS task (plain lwip sockets, HTTP/1.0, no TLS) and the main
-// loop only starts it. The URL carries the token, so it is never logged.
+// FreeRTOS task (plain lwip sockets, HTTP/1.0, no TLS). The task is created
+// ONCE and lives forever (it sleeps between updates): creating and deleting a
+// 5 KB task every 10 minutes cost a 6 KB heap dip each time and a few bytes of
+// permanent loss per cycle (9 Dec 2026 heap trend on homehna). The URL carries
+// the token, so it is never logged.
 class DdnsAsync : public Component {
  public:
   void set_url(const std::string &url) { this->url_ = url; }
@@ -25,13 +28,13 @@ class DdnsAsync : public Component {
   void dump_config() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
 
-  // Start one update now (ignored if one is already running or Wi-Fi is down).
+  // Ask the task to run one update now (ignored if Wi-Fi is down).
   void update_now();
 
  protected:
   static void task_fn_(void *arg);
   void run_once_();
-  void tick_();
+  void task_loop_();
 
   std::string url_;
   std::string host_;
@@ -41,7 +44,7 @@ class DdnsAsync : public Component {
   uint32_t timeout_ms_{8000};
   uint32_t first_delay_ms_{60000};
   bool url_ok_{false};
-  std::atomic<bool> running_{false};
+  void *task_{nullptr};  // TaskHandle_t, kept opaque so the header needs no FreeRTOS include
 };
 
 }  // namespace ddns_async

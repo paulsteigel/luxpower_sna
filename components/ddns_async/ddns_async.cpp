@@ -17,6 +17,8 @@
 #include <lwip/sockets.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "esp_system.h"
 #endif
 
 namespace esphome {
@@ -51,11 +53,18 @@ void DdnsAsync::setup() {
   }
   this->url_ok_ = true;
 
-  // First run shortly after boot (Wi-Fi + DNS up), then every interval.
-  this->set_timeout("ddns_first", this->first_delay_ms_, [this]() {
-    this->tick_();
-    this->set_interval("ddns_tick", this->interval_ms_, [this]() { this->tick_(); });
-  });
+#ifdef USE_ESP32
+  // One persistent task: first update shortly after boot (Wi-Fi + DNS up), then
+  // every interval. Same stack as before (5 KB), allocated once.
+  TaskHandle_t th = nullptr;
+  BaseType_t ok = xTaskCreate(&DdnsAsync::task_fn_, "ddns", 5120, this, 1, &th);
+  if (ok != pdPASS) {
+    ESP_LOGW(TAG, "could not start update task (low memory?)");
+    this->mark_failed();
+    return;
+  }
+  this->task_ = th;
+#endif
 }
 
 void DdnsAsync::dump_config() {
@@ -65,30 +74,41 @@ void DdnsAsync::dump_config() {
                 (unsigned) this->timeout_ms_);
 }
 
-void DdnsAsync::tick_() { this->update_now(); }
-
 void DdnsAsync::update_now() {
 #ifdef USE_ESP32
-  if (!this->url_ok_ || this->is_failed()) return;
-  if (!network::is_connected()) return;
-  bool expected = false;
-  if (!this->running_.compare_exchange_strong(expected, true)) {
-    ESP_LOGW(TAG, "previous update still running, skipped");
-    return;
-  }
-  BaseType_t ok = xTaskCreate(&DdnsAsync::task_fn_, "ddns", 5120, this, 1, nullptr);
-  if (ok != pdPASS) {
-    ESP_LOGW(TAG, "could not start update task (low memory?)");
-    this->running_ = false;
-  }
+  if (this->task_ != nullptr) xTaskNotifyGive(static_cast<TaskHandle_t>(this->task_));
 #endif
 }
 
 void DdnsAsync::task_fn_(void *arg) {
-  auto *self = static_cast<DdnsAsync *>(arg);
-  self->run_once_();
-  self->running_ = false;
-  vTaskDelete(nullptr);
+  static_cast<DdnsAsync *>(arg)->task_loop_();
+  vTaskDelete(nullptr);  // not reached
+}
+
+void DdnsAsync::task_loop_() {
+#ifdef USE_ESP32
+  // Wait first_delay (or an early update_now()), then run, then wait interval.
+  uint32_t wait_ms = this->first_delay_ms_;
+  uint32_t cycle = 0;
+  for (;;) {
+    ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
+    wait_ms = this->interval_ms_;
+    if (!network::is_connected()) continue;
+
+    const uint32_t before = esp_get_free_heap_size();
+    this->run_once_();
+    const uint32_t after = esp_get_free_heap_size();
+    // Leak probe: the task stack is already allocated, so before/after differ
+    // only by what one update failed to give back (plus noise from other tasks).
+    // Logged at WARN so it reaches the MQTT debug topic; limited to the first
+    // 48 cycles (8 h).
+    if (++cycle <= 48) {
+      ESP_LOGW(TAG, "heap probe #%u: before=%u after=%u delta=%d stack_hwm=%u B", (unsigned) cycle,
+               (unsigned) before, (unsigned) after, (int) after - (int) before,
+               (unsigned) uxTaskGetStackHighWaterMark(nullptr));
+    }
+  }
+#endif
 }
 
 #ifdef USE_ESP32

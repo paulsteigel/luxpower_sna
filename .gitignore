@@ -13,3 +13,4 @@ __pycache__/
 *.pyc
 /tools/*.py
 /esphome/showcase/*.py
+/tools/lux_sniff.log

@@ -36,6 +36,15 @@ NUMBERS = {
     "discharge_current_limit":        (102,  0,    255,  1,    1,  0xFFFF, 0, False, "A"),
     "ac_charge_battery_current":      (168,  0,    255,  1,    1,  0xFFFF, 0, False, "A"),
     "grid_peak_shaving_power":        (206,  0,    90.0, 0.1, 10,  0xFFFF, 0, False, "kW"),
+    # ---- added from the LuxCloud app 5.0.1 (SNA family); ranges follow tools/registermap.h ----
+    "battery_low_to_utility_voltage": (166,  40.0, 60.0, 0.1, 10,  0xFFFF, 0, False, "V"),
+    "battery_low_to_utility_soc":     (167,  0,    100,  1,    1,  0xFFFF, 0, False, "%"),
+    "max_ac_input_power":             (176,  0,    20000, 100, 1,  0xFFFF, 0, False, "W"),
+    "max_generator_input_power":      (177,  0,    20000, 100, 1,  0xFFFF, 0, False, "W"),
+    "max_gen_charge_current":         (198,  0,    255,  1,    1,  0xFFFF, 0, False, "A"),
+    "equalization_voltage":           (149,  50.0, 59.0, 0.1, 10,  0xFFFF, 0, False, "V"),
+    "equalization_period":            (150,  0,    365,  1,    1,  0xFFFF, 0, False, "d"),
+    "equalization_time":              (151,  0,    24,   1,    1,  0xFFFF, 0, False, "h"),
 }
 
 CONFIG_SCHEMA = cv.Schema({

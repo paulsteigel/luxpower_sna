@@ -25,6 +25,13 @@ SWITCHES = {
     "charge_last":               ("Charge Last",              110, 0x0010),
     "take_load_together":        ("Take Load Together",       110, 0x0400),
     "enable_peak_shaving":       ("Grid Peak Shaving",        179, 0x0080),
+    # reg 110 bits confirmed in the LuxCloud app (SNA family), see docs/luxcloud-app-vs-repo.md
+    "pv_grid_off":               ("PV Grid Off",              110, 0x0001),
+    "run_without_grid":          ("Run Without Grid",         110, 0x0002),
+    "micro_grid":                ("Micro Grid",               110, 0x0004),
+    "battery_shared":            ("Battery Shared",           110, 0x0008),
+    "buzzer_enable":             ("Buzzer",                   110, 0x0080),
+    "green_mode":                ("Green Mode",               110, 0x4000),
 }
 
 CONFIG_SCHEMA = cv.Schema({

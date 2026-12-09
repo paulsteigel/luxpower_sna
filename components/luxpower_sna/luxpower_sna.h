@@ -19,6 +19,8 @@
 #include "esphome/core/preferences.h"  // NVS host persistence
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/select/select.h"
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/button/button.h"
@@ -243,6 +245,62 @@ class LuxpowerSNANumber : public number::Number, public Component {
 };
 
 // ---------------------------------------------------------------------------
+// Select entity (bit-field of a hold register, option index == field value)
+//   e.g. AC charge type = reg 120, bits 1..3  -> mask 0x000E, shift 1
+// Read-modify-write: only the masked bits are changed, and only once the hold
+// cache has been loaded from the inverter (otherwise the other bits would be
+// overwritten with zeros).
+// ---------------------------------------------------------------------------
+class LuxpowerSNASelect : public select::Select, public Component {
+ public:
+    void set_parent(LuxpowerSNAComponent *parent) { parent_ = parent; }
+    void set_register(uint16_t reg)  { register_addr_ = reg; }
+    void set_bitmask(uint16_t mask)  { bitmask_ = mask; }
+    void set_bitshift(uint8_t shift) { bitshift_ = shift; }
+    // Optional: option index -> field value (for sparse codes). Empty = index IS the value.
+    void set_values(const std::vector<uint8_t> &v) { values_ = v; }
+    // Optional: the field is only meaningful / writable while (reg & mask) == value
+    // (same register). Used for fields whose meaning depends on another field.
+    void set_require(uint16_t mask, uint16_t value) { req_mask_ = mask; req_value_ = value; }
+    void on_hold_update(const uint16_t *hold_regs);
+
+ protected:
+    void control(size_t index) override;
+
+ private:
+    LuxpowerSNAComponent *parent_{nullptr};
+    uint16_t register_addr_{0};
+    uint16_t bitmask_{0xFFFF};
+    uint8_t  bitshift_{0};
+    std::vector<uint8_t> values_;
+    uint16_t req_mask_{0};
+    uint16_t req_value_{0};
+};
+
+// ---------------------------------------------------------------------------
+// Read-only views of hold registers (no write path at all)
+// ---------------------------------------------------------------------------
+struct HoldSensorBinding {      // numeric: ((raw & mask) >> shift) * scale
+    sensor::Sensor *sensor;
+    uint16_t reg, mask;
+    uint8_t  shift;
+    float    scale;
+    bool     is_signed;
+};
+struct HoldTextBinding {        // enum text, or "HH:MM" when `time` is set
+    text_sensor::TextSensor *sensor;
+    uint16_t reg, mask;
+    uint8_t  shift;
+    bool     time;
+    std::vector<std::string> options;
+    uint16_t req_mask{0}, req_value{0};   // shown only while (raw & req_mask) == req_value, else "n/a"
+};
+struct HoldFlagBinding {        // (raw & mask) == mask
+    binary_sensor::BinarySensor *sensor;
+    uint16_t reg, mask;
+};
+
+// ---------------------------------------------------------------------------
 // Button entity
 // NOTE: Scan logic lives entirely in LuxpowerSNAComponent.
 //       Button only holds the action enum and delegates via parent_.
@@ -333,7 +391,7 @@ class LuxpowerSNAComponent : public Component {
     void queue_write(uint16_t reg, uint16_t value);
 
     uint16_t get_hold_register(uint16_t reg) const {
-        return (reg < 240) ? hold_regs_[reg] : 0;
+        return (reg < 280) ? hold_regs_[reg] : 0;
     }
 
     // ---- Platform registration ----
@@ -341,6 +399,32 @@ class LuxpowerSNAComponent : public Component {
     void register_number(LuxpowerSNANumber *num) { numbers_.push_back(num); }
     void register_button(LuxpowerSNAButton *btn) { /* fire-and-forget */ }
     void register_time(LuxpowerSNATime *t)       { times_.push_back(t); }
+    void register_select(LuxpowerSNASelect *s)   { selects_.push_back(s); }
+
+    // Read-only hold-register views (published every time the hold cache refreshes)
+    void add_hold_sensor(sensor::Sensor *s, uint16_t reg, uint16_t mask, uint8_t shift,
+                         float scale, bool is_signed) {
+        hold_sensors_.push_back({s, reg, mask, shift, scale, is_signed});
+    }
+    void add_hold_text(text_sensor::TextSensor *s, uint16_t reg, uint16_t mask, uint8_t shift,
+                       const std::vector<std::string> &options,
+                       uint16_t req_mask = 0, uint16_t req_value = 0) {
+        hold_texts_.push_back({s, reg, mask, shift, false, options, req_mask, req_value});
+    }
+    void add_hold_time(text_sensor::TextSensor *s, uint16_t reg) {
+        hold_texts_.push_back({s, reg, 0xFFFF, 0, true, {}});
+    }
+    void add_hold_flag(binary_sensor::BinarySensor *s, uint16_t reg, uint16_t mask) {
+        hold_flags_.push_back({s, reg, mask});
+    }
+
+    // True once this hold register has really been received from the inverter
+    // (not just left at 0 in the cache). Read-modify-write controls must check it.
+    // Diagnostic: log raw hold registers (first receipt as hex rows, later only changes).
+    void set_hold_dump(bool v) { hold_dump_ = v; }
+    bool hold_ready(uint16_t reg) const {
+        return reg < 280 && (hold_seen_[reg >> 3] & (1u << (reg & 7)));
+    }
 
     // ---- Actions called by buttons ----
     void action_restart();
@@ -483,7 +567,14 @@ class LuxpowerSNAComponent : public Component {
     void  process_read_input_(uint16_t start_reg, const uint8_t *data, size_t data_len);
     void  process_read_hold_(uint16_t start_reg, const uint8_t *data, uint8_t count);
     void  process_write_single_(uint16_t reg, uint16_t value);
+    // Ask for the hold views (switches, numbers, selects, hold sensors ...) to be
+    // published. Cheap: does nothing when no register changed since the last time
+    // (full refresh every HOLD_REFRESH_MS), and otherwise only queues the work.
     void  notify_hold_listeners_();
+    // Publishes the queued hold views a few entities per loop() tick, so a burst of
+    // ~100+ MQTT publishes can never keep loop() busy for tens of milliseconds.
+    void  run_hold_notify_slice_();
+    bool  step_hold_notify_();
 
     // ---- Bank processors ----
     void  process_bank0_(const Bank0 &d);
@@ -595,7 +686,34 @@ class LuxpowerSNAComponent : public Component {
     size_t   recv_buf_len_ = 0;
 
     // ---- Hold register cache (reg 0-239) ----
-    uint16_t hold_regs_[240] = {};
+    uint16_t hold_regs_[280] = {};   // 0-239 normal polling, 240-279 only read when hold_dump is on
+    bool     hold_dump_      = false;
+    uint16_t dumped_starts_[16] = {};  // block start registers already dumped
+    uint32_t dumped_at_[16] = {};      // millis() of the last dump of each block
+    uint8_t  dumped_n_       = 0;
+    // true when this block still has to be (re)printed: never dumped, or last dump > 5 min ago
+    // (the first pass often happens before MQTT is connected, so the log would be lost)
+    bool hold_dump_due_(uint16_t start) const {
+        for (uint8_t i = 0; i < dumped_n_; i++)
+            if (dumped_starts_[i] == start) return (uint32_t)(millis() - dumped_at_[i]) > 300000u;
+        return true;
+    }
+    void hold_dumped_mark_(uint16_t start) {
+        for (uint8_t i = 0; i < dumped_n_; i++)
+            if (dumped_starts_[i] == start) { dumped_at_[i] = millis(); return; }
+        if (dumped_n_ < 16) { dumped_starts_[dumped_n_] = start; dumped_at_[dumped_n_++] = millis(); }
+    }
+    uint8_t  hold_seen_[35]  = {};   // bit per register: received at least once
+
+    // ---- Hold view publishing (change-gated, sliced) ----
+    static const uint32_t HOLD_REFRESH_MS = 600000;   // republish everything at least every 10 min
+    bool     hold_notify_pending_{false};
+    uint8_t  hold_notify_stage_{0};
+    size_t   hold_notify_idx_{0};
+    bool     hold_notified_once_{false};
+    uint32_t hold_notified_at_ms_{0};
+    uint16_t hold_notified_regs_[280] = {};
+    uint8_t  hold_notified_seen_[35]  = {};
 
     // ---- Write queue ----
     std::queue<WriteCmd> write_queue_;
@@ -604,6 +722,10 @@ class LuxpowerSNAComponent : public Component {
     std::vector<LuxpowerSNASwitch*> switches_;
     std::vector<LuxpowerSNANumber*> numbers_;
     std::vector<LuxpowerSNATime*>   times_;
+    std::vector<LuxpowerSNASelect*> selects_;
+    std::vector<HoldSensorBinding>  hold_sensors_;
+    std::vector<HoldTextBinding>    hold_texts_;
+    std::vector<HoldFlagBinding>    hold_flags_;
 
     // ---- Status text tables ----
     static const char *STATUS_TEXTS[193];
