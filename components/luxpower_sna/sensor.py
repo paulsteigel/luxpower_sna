@@ -17,7 +17,9 @@ from esphome.const import (
     UNIT_CELSIUS,
     UNIT_HERTZ,
     UNIT_KILOWATT_HOURS,
+    ENTITY_CATEGORY_DIAGNOSTIC,
     UNIT_PERCENT,
+    UNIT_SECOND,
     UNIT_VOLT,
     UNIT_WATT,
 )
@@ -31,6 +33,8 @@ YAML_TO_C = {
     "lux_status_text":          "lux_status_text",
     "lux_battery_status_text":  "lux_battery_status_text",
     "scan_status_text": "scan_status_text",
+    "link_status_text": "link_status_text",
+    "data_age": "data_age",
     # Bank 0 – live
     "lux_current_solar_voltage_1":   "lux_current_solar_voltage_1",
     "lux_current_solar_voltage_2":   "lux_current_solar_voltage_2",
@@ -131,7 +135,7 @@ YAML_TO_C = {
     "e_load_all_l":   "e_load_all_l",
 }
 
-TEXT_SENSORS = {"lux_status_text", "lux_battery_status_text", "scan_status_text"}
+TEXT_SENSORS = {"lux_status_text", "lux_battery_status_text", "scan_status_text", "link_status_text"}
 
 # ---------------------------------------------------------------------------
 # READ-ONLY views of HOLD registers (found by reverse engineering the LuxCloud
@@ -193,6 +197,8 @@ SENSOR_TYPES = {
     "lux_status_text":         text_sensor.text_sensor_schema(icon="mdi:information-outline"),
     "lux_battery_status_text": text_sensor.text_sensor_schema(icon="mdi:battery-alert"),
     "scan_status_text": text_sensor.text_sensor_schema(icon="mdi:magnify"),
+    "link_status_text": text_sensor.text_sensor_schema(icon="mdi:lan-connect", entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "data_age": sensor.sensor_schema(unit_of_measurement=UNIT_SECOND, icon="mdi:timer-sand", state_class=STATE_CLASS_MEASUREMENT, accuracy_decimals=0, entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
 
     "lux_current_solar_voltage_1": sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, device_class=DEVICE_CLASS_VOLTAGE, state_class=M, accuracy_decimals=1, icon="mdi:solar-panel"),
     "lux_current_solar_voltage_2": sensor.sensor_schema(unit_of_measurement=UNIT_VOLT, device_class=DEVICE_CLASS_VOLTAGE, state_class=M, accuracy_decimals=1, icon="mdi:solar-panel"),

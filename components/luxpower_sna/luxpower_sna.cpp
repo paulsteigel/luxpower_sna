@@ -88,6 +88,7 @@ void LuxpowerSNAComponent::dump_config() {
 // ---------------------------------------------------------------------------
 void LuxpowerSNAComponent::loop() {
     uint32_t now = esphome::millis();
+    publish_link_health_(now);
 
     // ── Watchdog + progress UI while the scan task is running ─────────────
     // Heartbeat-based: the task pulses scan_heartbeat_ms_ after every batch and
@@ -165,7 +166,7 @@ void LuxpowerSNAComponent::loop() {
     if (state_ == State::CONNECTING) {
         if (!check_connect_()) {
             if (now - last_connect_ms_ > 10000) {
-                ESP_LOGW(TAG, "Connect timed out");
+                note_connect_failure_(ETIMEDOUT);
                 close_socket_();
                 state_ = State::DISCONNECTED;
             }
@@ -308,6 +309,7 @@ bool LuxpowerSNAComponent::start_connect_() {
     int ret = connect(sock_fd_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr));
     if (ret == 0) {
         ESP_LOGI(TAG, "Connected immediately to %s:%u", host_.c_str(), port_);
+        note_link_up_();
         connected_at_ms_ = esphome::millis();
         session_frames_ = 0;
         state_ = State::IDLE;
@@ -341,17 +343,86 @@ bool LuxpowerSNAComponent::check_connect_() {
     socklen_t errlen = sizeof(err);
     getsockopt(sock_fd_, SOL_SOCKET, SO_ERROR, &err, &errlen);
     if (err != 0) {
-        ESP_LOGW(TAG, "Connect failed with SO_ERROR=%d", err);
+        note_connect_failure_(err);
         close_socket_();
         state_ = State::DISCONNECTED;
         return false;
     }
 
     ESP_LOGI(TAG, "Connected to %s:%u", host_.c_str(), port_);
+    note_link_up_();
     connected_at_ms_ = esphome::millis();
     session_frames_ = 0;
     state_ = State::IDLE;
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// Link health: why is there no data? (refused / timeout / silent)
+// ---------------------------------------------------------------------------
+void LuxpowerSNAComponent::on_shutdown() {
+    scan_abort_ = true;
+    if (sock_fd_ >= 0) {
+        close_socket_();      // shutdown(SHUT_RDWR) + close = FIN to the dongle
+        delay(60);            // let lwIP put the FIN on the wire before the reboot
+    }
+}
+
+void LuxpowerSNAComponent::note_connect_failure_(int err) {
+    uint32_t now = esphome::millis();
+    last_connect_err_ = err;
+    if (link_down_since_ms_ == 0) link_down_since_ms_ = now ? now : 1;
+    connect_fail_count_++;
+    // Log the first failure, then only every 30th (a long outage retries every
+    // ~10 s and would otherwise flood the MQTT debug topic).
+    if (connect_fail_count_ == 1 || connect_fail_count_ % 30 == 0) {
+        ESP_LOGW(TAG, "Connect to %s:%u failed (errno %d, attempt %u, down %u s)",
+                 host_.c_str(), port_, err, (unsigned) connect_fail_count_,
+                 (unsigned) ((now - link_down_since_ms_) / 1000));
+    }
+}
+
+void LuxpowerSNAComponent::note_link_up_() {
+    if (link_down_since_ms_ != 0) {
+        ESP_LOGI(TAG, "Link restored after %u failed attempts, %u s down",
+                 (unsigned) connect_fail_count_,
+                 (unsigned) ((esphome::millis() - link_down_since_ms_) / 1000));
+    }
+    link_down_since_ms_ = 0;
+    connect_fail_count_ = 0;
+    last_connect_err_   = 0;
+}
+
+void LuxpowerSNAComponent::publish_link_health_(uint32_t now) {
+    if (data_age_ && now - last_age_pub_ms_ >= 30000) {
+        last_age_pub_ms_ = now;
+        uint32_t ref = last_frame_ms_ ? last_frame_ms_ : 0;   // never = time since boot
+        data_age_->publish_state((float) ((now - ref) / 1000));
+    }
+    if (!link_status_text_ || now - last_link_pub_ms_ < 10000) return;
+    last_link_pub_ms_ = now;
+
+    char buf[64];
+    if (!is_config_ready()) {
+        snprintf(buf, sizeof(buf), "No config");
+    } else if (state_ == State::DISCONNECTED || state_ == State::CONNECTING) {
+        uint32_t mins = link_down_since_ms_ ? (now - link_down_since_ms_) / 60000 : 0;
+        if (link_down_since_ms_ == 0) {
+            snprintf(buf, sizeof(buf), "Connecting");
+        } else if (last_connect_err_ == ETIMEDOUT) {
+            snprintf(buf, sizeof(buf), "No answer (timeout) %u min", (unsigned) mins);
+        } else {
+            snprintf(buf, sizeof(buf), "Refused (errno %d) %u min", last_connect_err_, (unsigned) mins);
+        }
+    } else if (last_frame_ms_ == 0 || now - last_frame_ms_ > 120000) {
+        snprintf(buf, sizeof(buf), "Connected, no data");
+    } else {
+        snprintf(buf, sizeof(buf), "Connected");
+    }
+    if (last_link_text_ != buf) {
+        last_link_text_ = buf;
+        link_status_text_->publish_state(last_link_text_);
+    }
 }
 
 void LuxpowerSNAComponent::close_socket_() {
@@ -495,6 +566,7 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
     uint16_t reg    = (uint16_t)(df[12] | (df[13] << 8));
 
     session_frames_++;
+    last_frame_ms_ = esphome::millis();
 
     // The dongle also pushes frames nobody asked for (e.g. the hold bank right
     // after connect). Use their data, but only a reply that matches the request

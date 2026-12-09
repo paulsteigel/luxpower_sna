@@ -357,6 +357,10 @@ class LuxpowerSNAComponent : public Component {
     void setup()       override;
     void loop()        override;
     void dump_config() override;
+    // Orderly FIN to the dongle before an OTA/safe reboot, so it frees its single
+    // client slot at once instead of holding a half-open session (it then refuses
+    // every new connection with ECONNRESET until it times the old one out).
+    void on_shutdown() override;
     float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
     // ---- Configuration setters ----
@@ -432,6 +436,10 @@ class LuxpowerSNAComponent : public Component {
     void set_lux_status_text_sensor(text_sensor::TextSensor *s)         { lux_status_text_ = s; }
     void set_lux_battery_status_text_sensor(text_sensor::TextSensor *s) { lux_bat_status_text_ = s; }
     void set_scan_status_text_sensor(text_sensor::TextSensor *s)        { scan_status_text_ = s; }
+    // Link health (diagnostics): text "Connected" / "Refused (104) 12 min" and
+    // seconds since the last frame from the dongle.
+    void set_link_status_text_sensor(text_sensor::TextSensor *s)        { link_status_text_ = s; }
+    void set_data_age_sensor(sensor::Sensor *s)                         { data_age_ = s; }
 
     void set_lux_current_solar_voltage_1_sensor(sensor::Sensor *s) { pv_v1_ = s; }
     void set_lux_current_solar_voltage_2_sensor(sensor::Sensor *s) { pv_v2_ = s; }
@@ -678,6 +686,18 @@ class LuxpowerSNAComponent : public Component {
     bool     input_started_session_ = false;
     void     on_session_lost_(const char *why);
 
+    // ---- Link health ----
+    uint32_t last_frame_ms_      = 0;   // last valid frame from the dongle (0 = none since boot)
+    uint32_t link_down_since_ms_ = 0;   // first failed connect of the current outage (0 = link up)
+    uint32_t connect_fail_count_ = 0;   // failed connects in the current outage
+    int      last_connect_err_   = 0;   // errno of the last failed connect (104 = reset, 111 = refused)
+    uint32_t last_link_pub_ms_   = 0;
+    uint32_t last_age_pub_ms_    = 0;
+    std::string last_link_text_;
+    void     note_connect_failure_(int err);
+    void     note_link_up_();
+    void     publish_link_health_(uint32_t now);
+
     // ---- Receive buffer ----
     uint8_t  recv_buf_[512];
     size_t   recv_buf_len_ = 0;
@@ -732,6 +752,8 @@ class LuxpowerSNAComponent : public Component {
     text_sensor::TextSensor *lux_status_text_{nullptr};
     text_sensor::TextSensor *lux_bat_status_text_{nullptr};
     text_sensor::TextSensor *scan_status_text_{nullptr};
+    text_sensor::TextSensor *link_status_text_{nullptr};
+    sensor::Sensor *data_age_{nullptr};
     sensor::Sensor *pv_v1_{nullptr}, *pv_v2_{nullptr}, *pv_v3_{nullptr};
     sensor::Sensor *bat_v_{nullptr}, *bat_soc_{nullptr}, *bat_soh_{nullptr};
     sensor::Sensor *internal_fault_{nullptr};

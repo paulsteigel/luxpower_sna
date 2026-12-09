@@ -494,6 +494,12 @@ sensor:
       name: "lux_${name} Scan Status"
       icon: "mdi:magnify"
       entity_category: diagnostic
+    # Link health: "Connected" / "Refused (errno 104) 12 min" / "No answer (timeout)"
+    link_status_text:
+      name: "lux_${name} Link Status"
+    # Seconds since the last frame from the dongle (alert in HA when > 600)
+    data_age:
+      name: "lux_${name} Data Age"
 
   # ── NEW: hold-register views, READ-ONLY (LuxCloud app 5.0.1, see docs/luxcloud-app-vs-repo.md) ──
   # Only display what the hub already caches from the hold poll: no extra traffic,
