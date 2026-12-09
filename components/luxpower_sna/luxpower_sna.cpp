@@ -384,7 +384,7 @@ void LuxpowerSNAComponent::note_connect_failure_(int err) {
 
 void LuxpowerSNAComponent::note_link_up_() {
     if (link_down_since_ms_ != 0) {
-        ESP_LOGI(TAG, "Link restored after %u failed attempts, %u s down",
+        ESP_LOGW(TAG, "Link restored after %u failed attempts, %u s down",
                  (unsigned) connect_fail_count_,
                  (unsigned) ((esphome::millis() - link_down_since_ms_) / 1000));
     }
@@ -543,7 +543,7 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
         // as well gives the dongle two answers and can make it drop sessions (GuyBW's
         // LuxPython only echoes in "offline" mode for the same reason).
         if (++heartbeats_seen_ == 1)
-            ESP_LOGI(TAG, "Heartbeat from dongle (echo %s)", respond_to_heartbeat_ ? "on" : "off");
+            ESP_LOGW(TAG, "Heartbeat from dongle (echo %s)", respond_to_heartbeat_ ? "on" : "off");
         if (respond_to_heartbeat_) send_heartbeat_response_(buf, len);
         return;
     }
