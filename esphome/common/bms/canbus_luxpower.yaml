@@ -55,8 +55,15 @@ canbus:
               id: blue_led
           - lambda: |-
               id(can_ack_counter) = 0;
-              id(can_status) = "ON";
-              id(canbus_status).publish_state(id(can_status));
+              // Publish only on change (plus a 5 min refresh). The inverter ACK
+              // arrives every ~1 s; publishing it each time flooded MQTT.
+              static uint32_t last_pub_ms = 0;
+              uint32_t now_ms = millis();
+              if (id(can_status) != "ON" || now_ms - last_pub_ms > 300000UL) {
+                id(can_status) = "ON";
+                id(canbus_status).publish_state(id(can_status));
+                last_pub_ms = now_ms;
+              }
               ESP_LOGI("LUX_CAN", "0x305 ACK ✅");
 
       # ── 0x300 Remote command from Luxpower inverter ─────────────
@@ -181,7 +188,17 @@ interval:
 
                       if (id(errors_bitmask).state > 1)
                         id(charge_status) = "Alarm";
-                      id(charging_status).publish_state(id(charge_status));
+                      {
+                        // Same idea: publish on change, refresh every 5 min.
+                        static std::string last_cs;
+                        static uint32_t last_cs_ms = 0;
+                        uint32_t now_ms = millis();
+                        if (id(charge_status) != last_cs || now_ms - last_cs_ms > 300000UL) {
+                          last_cs = id(charge_status);
+                          last_cs_ms = now_ms;
+                          id(charging_status).publish_state(id(charge_status));
+                        }
+                      }
 
                       uint8_t m[8];
                       m[0]=CVL&0xFF; m[1]=CVL>>8;

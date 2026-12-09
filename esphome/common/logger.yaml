@@ -15,6 +15,23 @@ text_sensor:
       name: "${name} Reset Reason"
 
 interval:
+  # Low-heap guard. 9 Dec 2026: homehna lost ~6 KB of heap on every MQTT reconnect
+  # during a reconnect storm and died with a panic at ~23 KB. Reboot cleanly
+  # (safe_reboot closes sockets and runs shutdown hooks) well before that.
+  # Needs 3 low readings in a row (~90 s) so a short dip does not trigger it.
+  - interval: 30s
+    then:
+      - lambda: |-
+          static uint8_t low_count = 0;
+          uint32_t free_heap = esp_get_free_heap_size();
+          if (free_heap < 35000) {
+            if (++low_count >= 3) {
+              ESP_LOGE("heap_guard", "Free heap %u B too low, rebooting", (unsigned) free_heap);
+              App.safe_reboot();
+            }
+          } else {
+            low_count = 0;
+          }
   - interval: 120s  # ← tăng từ 60s, giảm MQTT allocation spike (không ảnh hưởng logic)
     then:
       - mqtt.publish:
