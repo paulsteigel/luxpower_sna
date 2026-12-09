@@ -153,11 +153,11 @@ sensor:
       name: "${name} charging cycles"
       filters:
         - throttle: 24s
-    # total_charging_cycle_capacity:
-    #   id: total_charging_cycle_capacity
-    #   name: "${name} total charging cycle capacity"
-    #   filters:
-    #     - throttle: 31s
+    total_charging_cycle_capacity:   # used by the Home dashboard
+      id: total_charging_cycle_capacity
+      name: "${name} total charging cycle capacity"
+      filters:
+        - throttle: 31s
     battery_strings:
       id: battery_strings
       name: "${name} battery strings"
