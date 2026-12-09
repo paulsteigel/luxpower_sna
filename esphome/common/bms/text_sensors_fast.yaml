@@ -1,0 +1,76 @@
+# text_sensors_fast.yaml - jk text sensors publish only when the text changes
+# ============================================================
+# text_sensors.yaml
+# ============================================================
+text_sensor:
+  - platform: jk_bms
+    errors:
+      name: "${name} errors"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    operation_mode:
+      name: "${name} operation mode"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    battery_type:
+      name: "${name} battery type"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    password:
+      name: "${name} password"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    device_type:
+      name: "${name} device type"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    software_version:
+      name: "${name} software version"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    manufacturer:
+      name: "${name} manufacturer"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+    total_runtime_formatted:
+      name: "${name} total runtime formatted"
+      filters:
+        - lambda: |-
+            static std::string last;
+            if (x == last) return {};
+            last = x;
+            return x;
+  - platform: template
+    name: "${name} Charging Status"
+    id: charging_status
+  - platform: template
+    name: "${name} CANBUS Status"
+    id: canbus_status

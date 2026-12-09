@@ -14,6 +14,8 @@
 #   can_rx_pin:     GPIO pin
 #   batt_modules:   "1"  (parallel pack count)
 #   max_cycles:     "6000.0"
+#   can_ramp_down / can_ramp_up: A per CAN cycle, default 15 / 25 (set 100 when the
+#   controller already slews its own limits, e.g. charge_discharge_controller_v13.yaml)
 #
 # JK BMS sensors used (all pack-level, not per-cell):
 #   can_over_voltage_protection           : float mV/cell  slider (e.g. 3450mV)
@@ -38,6 +40,10 @@
 #   report_soc    : uint16_t %
 #   charge_status : std::string
 #   alarm_status  : std::string
+
+substitutions:
+  can_ramp_down: "15"
+  can_ramp_up: "25"
 
 canbus:
   - platform: esp32_can
@@ -175,10 +181,10 @@ interval:
                       int target_ccl = (id(charging_a)    > 0) ? id(charging_a)    : 5;
                       int target_dcl = (id(discharging_a) > 0) ? id(discharging_a) : 5;
 
-                      if (target_ccl < last_ccl) target_ccl = std::max(target_ccl, last_ccl - 15);
-                      else                        target_ccl = std::min(target_ccl, last_ccl + 25);
-                      if (target_dcl < last_dcl)  target_dcl = std::max(target_dcl, last_dcl - 15);
-                      else                        target_dcl = std::min(target_dcl, last_dcl + 25);
+                      if (target_ccl < last_ccl) target_ccl = std::max(target_ccl, last_ccl - ${can_ramp_down});
+                      else                        target_ccl = std::min(target_ccl, last_ccl + ${can_ramp_up});
+                      if (target_dcl < last_dcl)  target_dcl = std::max(target_dcl, last_dcl - ${can_ramp_down});
+                      else                        target_dcl = std::min(target_dcl, last_dcl + ${can_ramp_up});
 
                       last_ccl = target_ccl;
                       last_dcl = target_dcl;

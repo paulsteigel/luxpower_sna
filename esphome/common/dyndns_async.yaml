@@ -1,0 +1,24 @@
+# ============================================================
+# dyndns_async.yaml - freemyip DDNS + SNTP, KHONG chan vong lap chinh
+# ============================================================
+# Thay dyndns.yaml: cap nhat DDNS chay trong task FreeRTOS rieng (component
+# ddns_async), nen jk_modbus / CAN / MQTT khong bi dung ~0,7 s moi lan cap nhat.
+# Co the dat chu ky ngan (10 phut) ma khong ton chi phi.
+# Can: substitutions `token` va `name`; external_components co luxpower_sna repo
+# (luxpower.yaml da khai bao). Log co tag "ddns_async".
+# ============================================================
+
+ddns_async:
+  id: ddns
+  url: "http://freemyip.com/update?token=${token}&domain=${name}.freemyip.com"
+  interval: 10min
+  first_delay: 60s
+  timeout: 8s
+
+time:
+  - platform: sntp
+    id: my_time
+    update_interval: 6h
+    servers:
+      - pool.ntp.org
+      - time.cloudflare.com

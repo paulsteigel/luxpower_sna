@@ -7,17 +7,34 @@ http_request:
   verify_ssl: false
   timeout: 3s          # was 60s — must stay well under the 5s TWDT window
 
+globals:
+  - id: ddns_t0
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+
 script:
   - id: ddns_update
     mode: single       # never let two requests overlap
     then:
+      # NOTE: http_request.get is synchronous: it blocks the whole ESPHome loop
+      # (jk_modbus, CAN, MQTT) until the reply arrives. ESPHome then logs it as
+      # "time took a long time for an operation" because this script is run from
+      # the `time` on_time trigger below. Time it here so the log names the culprit.
+      - lambda: |-
+          id(ddns_t0) = millis();
       - http_request.get:
           url: !lambda |-
             return "http://freemyip.com/update?token=${token}&domain=${name}.freemyip.com";
           on_response:
             then:
               - lambda: |-
-                  ESP_LOGI("DynDNS", "status=%d", response->status_code);
+                  uint32_t took = millis() - id(ddns_t0);
+                  if (took > 200)
+                    ESP_LOGW("DynDNS", "update blocked the main loop for %u ms (status=%d)",
+                             (unsigned) took, response->status_code);
+                  else
+                    ESP_LOGI("DynDNS", "status=%d took=%u ms", response->status_code, (unsigned) took);
 
 time:
   - platform: sntp
