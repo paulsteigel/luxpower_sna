@@ -220,7 +220,7 @@ number:
     charge_current_limit:
       name: "lux_${name}_Charge Current Limit"
     discharge_current_limit:
-      name: "lux_Discharge Current Limit"
+      name: "lux_${name}_Discharge Current Limit"
     feed_in_grid_power_percent:         # app: Hybrid Setting > Export Power Percent (reg 103)
       name: "lux_${name} Feed In Grid Power Percent"
       icon: "mdi:transmission-tower-export"
