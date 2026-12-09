@@ -1082,35 +1082,34 @@ void LuxpowerSNAComponent::action_reset_all() {
 // LuxpowerSNATime
 // ---------------------------------------------------------------------------
 void LuxpowerSNATime::on_hold_update(const uint16_t *hold_regs) {
-    if (register_addr_ >= 240) return;
+    if (register_addr_ >= 240 || !parent_ || !parent_->hold_ready(register_addr_)) return;
     uint16_t raw = hold_regs[register_addr_];
-    uint8_t hour, minute;
-    decode_(raw, hour, minute);
+    uint8_t hour   = raw & 0x00FF;
+    uint8_t minute = (raw >> 8) & 0xFF;
     if (hour > 23) hour = 0;
     if (minute > 59) minute = 0;
     char buf[6];
-    snprintf(buf, sizeof(buf), "%02u:%02u", hour, minute);
-    current_hhmm_ = buf;
+    snprintf(buf, sizeof(buf), "%02u:%02u", (unsigned) hour, (unsigned) minute);
+    if (this->has_state() && this->state == buf) return;
+    this->publish_state(buf);
 }
 
-void LuxpowerSNATime::set_time(const std::string &hhmm) {
-    if (!parent_) return;
-    if (hhmm.size() < 5 || hhmm[2] != ':') {
-        ESP_LOGW(TAG, "Time '%s' invalid format, expected HH:MM", hhmm.c_str());
+void LuxpowerSNATime::control(const std::string &value) {
+    if (!parent_ || register_addr_ >= 240) return;
+    if (!parent_->hold_ready(register_addr_)) {
+        ESP_LOGW(TAG, "Time reg=%u not read from the inverter yet, write refused", register_addr_);
         return;
     }
-    int hour   = atoi(hhmm.substr(0, 2).c_str());
-    int minute = atoi(hhmm.substr(3, 2).c_str());
-    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-        ESP_LOGW(TAG, "Time '%s' out of range", hhmm.c_str());
+    unsigned hour = 99, minute = 99;
+    if (value.size() != 5 || value[2] != ':' || sscanf(value.c_str(), "%2u:%2u", &hour, &minute) != 2 ||
+        hour > 23 || minute > 59) {
+        ESP_LOGW(TAG, "Time '%s' invalid, expected HH:MM (00:00-23:59)", value.c_str());
         return;
     }
-    uint16_t encoded = encode_((uint8_t)hour, (uint8_t)minute);
-    ESP_LOGI(TAG, "Set time reg=%u → %02d:%02d (raw=0x%04X)", register_addr_, hour, minute, encoded);
+    uint16_t encoded = encode_((uint8_t) hour, (uint8_t) minute);
+    ESP_LOGI(TAG, "Set time reg=%u -> %02u:%02u (raw=0x%04X)", register_addr_, hour, minute, encoded);
     parent_->queue_write(register_addr_, encoded);
-    char buf[6];
-    snprintf(buf, sizeof(buf), "%02d:%02d", hour, minute);
-    current_hhmm_ = buf;
+    this->publish_state(value);
 }
 
 // ===========================================================================

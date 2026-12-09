@@ -96,6 +96,66 @@ text:
             id(lux_hub).set_inverter_serial(x);
             if (id(lux_hub).is_config_ready()) id(lux_hub).reconnect();
 
+  # ── NEW: time windows, app-like. Typed as "HH:MM" (24 h), validated (pattern, 5 chars), same
+  # look as the roof-garden schedule times. Each one is bound to a hold register: typing a value
+  # WRITES it to the inverter (after the register has been read once), and the value shown always
+  # comes back from the inverter, so it is stored there (no flash copy to drift out of date).
+  # Window 1 of AC charge / forced charge / forced discharge; start and end are consecutive registers.
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} AC Charge Start 1"
+    icon: "mdi:clock-start"
+    mode: text
+    entity_category: config
+    register: 68
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} AC Charge End 1"
+    icon: "mdi:clock-end"
+    mode: text
+    entity_category: config
+    register: 69
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} Forced Charge Start 1"
+    icon: "mdi:clock-start"
+    mode: text
+    entity_category: config
+    register: 76
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} Forced Charge End 1"
+    icon: "mdi:clock-end"
+    mode: text
+    entity_category: config
+    register: 77
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} Forced Discharge Start 1"
+    icon: "mdi:clock-start"
+    mode: text
+    entity_category: config
+    register: 84
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    name: "lux_${name} Forced Discharge End 1"
+    icon: "mdi:clock-end"
+    mode: text
+    entity_category: config
+    register: 85
+  # ── Uncomment if needed (same pattern, one entry per register) ──
+  # AC charge     window 2: 70/71   window 3: 72/73
+  # Forced charge window 2: 78/79   window 3: 80/81
+  # Forced disch. window 2: 86/87   window 3: 88/89
+  # AC first      window 1: 152/153 window 2: 154/155 window 3: 156/157
+  # - platform: luxpower_sna
+  #   luxpower_sna_id: lux_hub
+  #   name: "lux_${name} AC Charge Start 2"
+  #   icon: "mdi:clock-start"
+  #   mode: text
+  #   entity_category: config
+  #   register: 70
+
 # ── Number ────────────────────────────────────────────────────
 number:
   - platform: template
@@ -455,24 +515,24 @@ sensor:
     # hold_battery_type:                    # replaced by the select of the same name below
     #   name: "lux_${name} Battery Type"
     #   entity_category: diagnostic
-    hold_ac_charge_start_1:
-      name: "lux_${name} AC Charge Start 1"
-      entity_category: diagnostic
-    hold_ac_charge_end_1:
-      name: "lux_${name} AC Charge End 1"
-      entity_category: diagnostic
-    hold_forced_charge_start_1:
-      name: "lux_${name} Forced Charge Start 1"
-      entity_category: diagnostic
-    hold_forced_charge_end_1:
-      name: "lux_${name} Forced Charge End 1"
-      entity_category: diagnostic
-    hold_forced_discharge_start_1:
-      name: "lux_${name} Forced Discharge Start 1"
-      entity_category: diagnostic
-    hold_forced_discharge_end_1:
-      name: "lux_${name} Forced Discharge End 1"
-      entity_category: diagnostic
+    # hold_ac_charge_start_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} AC Charge Start 1"
+    #   entity_category: diagnostic
+    # hold_ac_charge_end_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} AC Charge End 1"
+    #   entity_category: diagnostic
+    # hold_forced_charge_start_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} Forced Charge Start 1"
+    #   entity_category: diagnostic
+    # hold_forced_charge_end_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} Forced Charge End 1"
+    #   entity_category: diagnostic
+    # hold_forced_discharge_start_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} Forced Discharge Start 1"
+    #   entity_category: diagnostic
+    # hold_forced_discharge_end_1:                    # replaced by the time entity of the same name below
+    #   name: "lux_${name} Forced Discharge End 1"
+    #   entity_category: diagnostic
     # ── Uncomment if needed ──
     # hold_battery_nominal_voltage:
     #   name: "lux_${name} Battery Nominal Voltage"
@@ -590,10 +650,3 @@ select:
     #   name: "lux_${name} PV Input Mode Select"       # reg 20
     # lead_acid_capacity:
     #   name: "lux_${name} Lead-acid Capacity Select"  # reg 0 bits 10-14, only while type = Lead-acid
-
-# ── Time slots (writable, existing platform) ──
-# time:
-#   - platform: luxpower_sna
-#     luxpower_sna_id: lux_hub
-#     name: "lux_${name} AC Charge Start 1"
-#     register: 68

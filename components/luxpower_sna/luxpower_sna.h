@@ -24,6 +24,7 @@
 #include "esphome/components/switch/switch.h"
 #include "esphome/components/number/number.h"
 #include "esphome/components/button/button.h"
+#include "esphome/components/text/text.h"
 #include "esphome/core/time.h"
 
 #include "lwip/sockets.h"
@@ -323,31 +324,27 @@ class LuxpowerSNAButton : public button::Button, public Component {
 };
 
 // ---------------------------------------------------------------------------
-// Time entity
+// Time entity: a validated "HH:MM" text field (WRITE-CAPABLE). One hold register holds
+// HH:MM, low byte = hour, high byte = minute (AC charge / forced charge / forced
+// discharge windows). Typing a value writes the register; the value shown always
+// comes back from the inverter.
 // ---------------------------------------------------------------------------
-class LuxpowerSNATime : public Component {
+class LuxpowerSNATime : public text::Text, public Component {
  public:
     void set_parent(LuxpowerSNAComponent *parent) { parent_ = parent; }
     void set_register(uint16_t reg)               { register_addr_ = reg; }
-    void set_name(const std::string &n)           { name_ = n; }
-
     void on_hold_update(const uint16_t *hold_regs);
-    void set_time(const std::string &hhmm);
-    std::string get_time() const { return current_hhmm_; }
     uint16_t get_register() const { return register_addr_; }
+
+ protected:
+    void control(const std::string &value) override;
 
  private:
     LuxpowerSNAComponent *parent_{nullptr};
     uint16_t register_addr_{0};
-    std::string name_;
-    std::string current_hhmm_{"00:00"};
 
     static uint16_t encode_(uint8_t hour, uint8_t minute) {
         return (uint16_t)((minute << 8) | hour);
-    }
-    static void decode_(uint16_t val, uint8_t &hour, uint8_t &minute) {
-        hour   = val & 0x00FF;
-        minute = (val >> 8) & 0xFF;
     }
 };
 
