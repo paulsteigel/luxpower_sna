@@ -221,6 +221,9 @@ number:
       name: "lux_${name}_Charge Current Limit"
     discharge_current_limit:
       name: "lux_Discharge Current Limit"
+    feed_in_grid_power_percent:         # app: Hybrid Setting > Export Power Percent (reg 103)
+      name: "lux_${name} Feed In Grid Power Percent"
+      icon: "mdi:transmission-tower-export"
     # grid_peak_shaving_power:
     #   name: "lux_Grid Peak Shaving Power"
     # ── NEW (LuxCloud app 5.0.1), uncomment if needed - each one WRITES to the inverter ──
@@ -302,8 +305,9 @@ switch:
     #   name: "lux_${name} Neutral Detect Enable"
     # ovf_load_derate_enable:
     #   name: "lux_${name} OVF Load Derate Enable"
-    # take_load_together:
-    #   name: "lux_${name} Take Load Together"
+    take_load_together:                 # app: Hybrid Setting > PV&AC Take Load Jointly
+      name: "lux_${name} Take Load Together"
+      icon: "mdi:home-switch"
     # grid_on_power_ss:
     #   name: "lux_${name} Grid On Power SS"
     # ── NEW (reg 110 bits, LuxCloud app 5.0.1) - each one WRITES to the inverter ──
@@ -315,8 +319,9 @@ switch:
     #   name: "lux_${name} Micro Grid"
     # battery_shared:
     #   name: "lux_${name} Battery Shared"
-    # buzzer_enable:
-    #   name: "lux_${name} Buzzer"
+    buzzer_enable:                      # app: General > Buzzer Enable
+      name: "lux_${name} Buzzer"
+      icon: "mdi:bell"
     # green_mode:
     #   name: "lux_${name} Green Mode"
 
