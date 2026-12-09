@@ -1,0 +1,648 @@
+# =================================================================
+# ADAPTIVE BATTERY CONTROL SYSTEM - V15  (dung voi jk_bms_fast.yaml, poll 1 s)
+# =================================================================
+# V15 = V14 + CAT XA THAT SU o san (STOP), vi lop CAN luon gui toi thieu 5 A
+#   (canbus_luxpower.yaml: DCL 0 -> 5) va SOC=20 bao cho Lux KHONG ngat xa:
+#   1. Trong vung latch (head < 15 mV), DCL = max(5 A, head/(1.3k)) - san 5 A.
+#   2. STOP: head <= 4 mV lien tuc 10 s, hoac Vmin tho <= UVP_eff - 3 mV lien tuc
+#      5 s  =>  g_dis_stop = true: CAN gui DCL = 0 va bit "discharge enable" = 0.
+#      4 mV = k*5 A: voi 5 A cell yeu van >= UVP_eff.
+#   3. STOP chi nha cung luc voi latch: sac > 3 A lien tuc 10 s va head > 30 mV,
+#      hoac head > 60 mV. Dien ap hoi sau khi ngat tai KHONG nha duoc STOP.
+#   Giu nguyen moi thu khac cua V14 (taper xa/sac, EOC, k, ten entity).
+# -----------------------------------------------------------------
+# V14 = V13 + chong nhap nhay / dao chieu (giu nguyen ten entity, globals, CAN):
+#   1. Dien ap nghi bu theo DONG CO DAU: vrest_min = min - k*I, vrest_max = max - 0.7k*I
+#      (I>0 sac, I<0 xa). V13 chi bu khi xa nen luc sac DCL bi bao cao hon that,
+#      doi chieu sac->xa lam DCL roi vai chuc A trong vai giay.
+#   2. SOC latch: chi bat sau khi head<15 mV lien tuc 5 s, chi tat khi head>60 mV
+#      hoac (sac >3 A lien tuc 10 s VA head>30 mV), moi lan doi trang thai cach nhau
+#      toi thieu 15 s. V13: tat vi "sac 10 s" nhung head van <15 -> bat lai ngay ->
+#      SOC bao cho inverter doi 20/21 moi giay.
+#   3. EOC: xoa khi tong Ah xa rong tu luc EOC >= 3% dung luong (hoac dien ap nghi
+#      tut sau), khong con xoa chi vi xa >2 A trong 1 tick (may che / tai nhay).
+#      Chot EOC cung chap nhan dong ~0 (cell da cao khi nghi = day), khong can
+#      dong > 0.
+# =================================================================
+# Thay state machine V12 (SOFTSTART/ADAPTIVE/STOPPED) bang cach tinh gioi han
+# TRUC TIEP tu dien ap "nghi" uoc luong, moi giay mot lan:
+#
+#   v_rest_min = min_cell + k * I_xa            (cong lai phan sut ap do tai)
+#   DCL = (v_rest_min - UVP_eff) / (1.3 * k)    [A]
+#   v_rest_max = max_cell - 0.7 * k * I_sac
+#   CCL = I_max * (1 - pos)^2, pos = (v_rest_max - (OVP_eff - cua_so)) / cua_so
+#
+# => Gioi han chi phu thuoc dien ap nghi, KHONG phu thuoc dong dang chay, nen
+#    tai tang dot ngot khong lam gioi han dao dong va doi chieu sac/xa khong con
+#    "reset ve 5 A + ramp lai". Giam gioi han: ngay lap tuc. Tang: 3 A/s (xa),
+#    2 A/s (sac).
+#   UVP_eff = max(UVP slider, UVP cua JK BMS + 15 mV)   (BMS khong con cat truoc)
+#   OVP_eff = min(OVP slider, OVP cua JK BMS - 20 mV)
+#   Phanh khan cap: dien ap tho cell thap nhat <= UVP BMS + 10 mV khi dang xa > 5 A
+#     => DCL <= 1/2 dong dang xa.
+#   SOC bao cho inverter: chot (latch) khi headroom < 15 mV, nha khi > 60 mV hoac
+#     sac > 3 A trong 10 s (hysteresis 45 mV, khong con chap chon theo sut ap tai).
+# Giu nguyen: ten entity, slider, switch, globals chung (charging_a, discharging_a,
+#   report_soc, g_cvl_v, g_dvl_v, charge_status) nen canbus_luxpower.yaml khong doi
+#   (chi them substitution cho toc do ha dong CAN).
+# =================================================================
+globals:
+  - id: g_k_est           # sut ap mV/A cua cell yeu nhat (hoc tu buoc nhay dong)
+    type: float
+    restore_value: yes
+    initial_value: '0.8'
+  - id: g_dis_lim
+    type: float
+    restore_value: no
+    initial_value: '0.0'
+  - id: g_chg_lim
+    type: float
+    restore_value: no
+    initial_value: '0.0'
+  - id: g_head_mv
+    type: float
+    restore_value: no
+    initial_value: '0.0'
+  - id: g_dis_latch
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: cv_counter
+    type: int
+    restore_value: yes
+    initial_value: '0'
+  - id: eoc
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: eoc_timestamp
+    type: time_t
+    restore_value: yes
+    initial_value: '0'
+
+switch:
+  - platform: template
+    name: "${name} CAN Charge enabled"
+    id: switch_charging
+    optimistic: true
+  - platform: template
+    name: "${name} CAN Discharge enabled"
+    id: switch_discharging
+    optimistic: true
+#  - platform: template
+#    name: "${name} CAN Force bulk (top bal)"
+#    id: switch_chg_bulk
+#    optimistic: true
+#  - platform: template
+#    name: "${name} CAN Float charge enabled"
+#    id: switch_chg_float
+#    optimistic: true
+  - platform: template
+    name: "${name} CAN Automatic Charge Current"
+    id: can_switch_auto_charge_current
+    optimistic: true
+ #   restore_value: true
+    entity_category: config  
+  - platform: template
+    name: "${name} CAN Automatic Discharge Current"
+    id: can_switch_auto_discharge_current
+    optimistic: true
+    entity_category: config
+#    restore_value: true
+  - platform: template
+    name: "${name} CAN Auto Voltage Regulation"
+    id: can_switch_auto_voltage
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF  # safe default — manual on first flash
+    entity_category: config
+
+# =================================================================
+# SLIDERS — Tất cả tunables tập trung tại đây
+# =================================================================
+# Default đã ở chế độ tối ưu — chỉnh khi có lý do cụ thể
+# =================================================================
+number:
+
+  - platform: template
+    name: "${name} Max charge voltage"
+    id: max_charge_voltage
+    # CVL target gửi cho inverter.
+    # Tăng khi solar yếu để lấy thêm dòng (vd 3650mV → ~48A).
+    # CCL adaptive lo CV phase, BMS OVP là safety backstop.
+    # Cảnh báo: không đặt cao hơn can_over_voltage_protection!
+    step: 10
+    min_value: 3450
+    max_value: 3700
+    mode: slider
+    initial_value: 3450
+    unit_of_measurement: mV
+    icon: mdi:battery-charging
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    name: "${name} Over voltage protection"
+    id: can_over_voltage_protection
+    # BMS hard stop — lớp bảo vệ pin thực sự.
+    # CCL adaptive bắt đầu taper khi max_cell vào (OVP - gap).
+    # ≤ 3450mV để bảo toàn tuổi thọ LFP.
+    step: 5
+    min_value: 3400
+    max_value: 3510
+    mode: slider
+    initial_value: 3400
+    unit_of_measurement: mV
+    icon: mdi:sine-wave
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    name: "${name} Under voltage protection"
+    id: can_under_voltage_protection
+    # BMS stop discharge.
+    # DVL = (UVP + gap/2) × cells — inverter dừng trước UVP taper.
+    step: 10
+    min_value: 3100
+    max_value: 3350
+    mode: slider
+    initial_value: 3150
+    unit_of_measurement: mV
+    icon: mdi:sine-wave
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    name: "${name} Charging current max"
+    id: charging_current
+    # CCL ceiling — adaptive controller không vượt giá trị này.
+    step: 1
+    min_value: 0
+    max_value: "${charge_a}"
+    initial_value: "${charge_a}"
+    unit_of_measurement: A
+    icon: mdi:current-dc
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value:
+      then:
+        - lambda: |-
+            float slider_value = id(charging_current).state;
+
+  - platform: template
+    name: "${name} Discharging current max"
+    id: discharging_current
+    # DCL ceiling — adaptive controller không vượt giá trị này.
+    step: 1
+    min_value: 0
+    max_value: "${discharge_a}"
+    initial_value: "${discharge_a}"
+    unit_of_measurement: A
+    icon: mdi:current-dc
+    optimistic: true
+    restore_value: true
+    entity_category: config
+    on_value:
+      then:
+        - lambda: |-
+            float slider_value = id(discharging_current).state;
+
+  - platform: template
+    name: "${name} Voltage recovery gap"
+    id: voltage_recovery_gap
+    # Khoảng cách (mV) từ UVP/OVP mà adaptive bắt đầu taper.
+    # Nhỏ → taper muộn hơn, dùng được nhiều pin hơn.
+    # Lớn → taper sớm hơn, an toàn hơn với pin yếu.
+    step: 1
+    min_value: 5
+    max_value: 50
+    mode: slider
+    initial_value: 5
+    icon: mdi:battery-20
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    name: "${name} Stop discharging SOC"
+    id: can_soc_stop_discharging
+    step: 1
+    min_value: 10
+    max_value: 50
+    mode: slider
+    initial_value: 20
+    icon: mdi:battery-20
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+  - platform: template
+    name: "${name} Parallel packs capacity (Ah)"
+    id: parrallel_packs_capacity_ah
+    # Để 0 nếu chỉ 1 pack (capacity đọc trực tiếp từ BMS).
+    step: 1
+    min_value: 0
+    max_value: 480
+    mode: slider
+    initial_value: 0
+    unit_of_measurement: Ah
+    icon: mdi:sine-wave
+    optimistic: true
+    restore_value: true
+    entity_category: config
+
+sensor:
+  - platform: template
+    name: "Adaptive Charging Current"
+    id: adaptive_charging_current
+    unit_of_measurement: "A"
+    accuracy_decimals: 1
+    device_class: current
+    state_class: measurement
+
+  - platform: template
+    name: "Adaptive Discharging Current"
+    id: adaptive_discharging_current
+    unit_of_measurement: "A"
+    accuracy_decimals: 1
+    device_class: current
+    state_class: measurement
+
+  - platform: template
+    name: "CVL Pack Voltage"
+    id: cvl_pack_voltage
+    unit_of_measurement: "V"
+    accuracy_decimals: 2
+    device_class: voltage
+    state_class: measurement
+    update_interval: 10s
+    lambda: |-
+      float v = id(g_cvl_v);
+      return (v > 0.0f) ? v : NAN;
+
+  - platform: template
+    name: "DVL Pack Voltage"
+    id: dvl_pack_voltage
+    unit_of_measurement: "V"
+    accuracy_decimals: 2
+    device_class: voltage
+    state_class: measurement
+    update_interval: 10s
+    lambda: |-
+      float v = id(g_dvl_v);
+      return (v > 0.0f) ? v : NAN;
+
+# =================================================================
+# CONTROLLER - chay moi 1 s, doc .state moi nhat cua JK
+# =================================================================
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          static bool     have_data    = false;
+          static uint32_t t_first      = 0;
+          static uint32_t t_prev       = 0;
+          static uint32_t t_valid      = 0;
+          static uint32_t t_ksave      = 0;
+          static uint32_t chg_hold_ms  = 0;
+          static uint32_t cterm_ms     = 0;
+          static uint32_t t_log        = 0;
+          static float    k_run        = NAN;
+          static float    vmin_s       = NAN;
+          static float    vmax_s       = NAN;
+          static float    prev_vmin    = NAN;
+          static float    prev_i       = NAN;
+          static float    dis_out      = 0.0f;
+          static float    chg_out      = 0.0f;
+          static float    last_pub_d   = -1.0f;
+          static float    last_pub_c   = -1.0f;
+          static float    last_cvl     = -1.0f;
+          static float    last_dvl     = -1.0f;
+          static bool     was_brake    = false;
+          static bool     init_out     = false;
+          static uint32_t t_latch      = 0;      // lan doi trang thai latch gan nhat
+          static uint32_t latch_on_ms  = 0;      // head < 15 mV lien tuc bao lau
+          static float    eoc_net_ah   = 0.0f;   // Ah xa rong tu luc EOC (sac tru lai)
+          static uint32_t stop_ms      = 0;      // head <= STOP_HEAD lien tuc bao lau
+          static uint32_t rawtrip_ms   = 0;      // Vmin tho <= UVP_eff - 3 lien tuc bao lau
+          // Hang so STOP (V15): san 5 A trong vung latch, cat khi head <= 4 mV (= k*5 A)
+          const float     FLOOR_A      = 5.0f;
+          const float     STOP_HEAD_MV = 4.0f;
+          const uint32_t  STOP_DWELL   = 10000UL;
+          const uint32_t  RAW_DWELL    = 5000UL;
+
+          const uint32_t now = millis();
+          const float    dt_s = (t_prev == 0) ? 1.0f : std::min(5.0f, (now - t_prev) / 1000.0f);
+          t_prev = now;
+
+          if (isnan(k_run)) k_run = id(g_k_est);
+
+          const float min_v   = id(min_cell_voltage).state;
+          const float max_v   = id(max_cell_voltage).state;
+          const float cur     = id(current).state;
+          const float uvp_sl  = id(can_under_voltage_protection).state;
+          const float ovp_sl  = id(can_over_voltage_protection).state;
+          const float gap     = id(voltage_recovery_gap).state;
+          const float max_chg = id(charging_current).state;
+          const float max_dis = id(discharging_current).state;
+          const float max_cv  = id(max_charge_voltage).state;
+
+          const bool valid = !(isnan(min_v) || isnan(max_v) || isnan(cur) || isnan(uvp_sl) ||
+                               isnan(ovp_sl) || isnan(gap) || isnan(max_chg) || isnan(max_dis) ||
+                               isnan(max_cv));
+          if (!valid) {
+            // BMS offline / chua co du lieu: giu nguyen 60 s roi ha ve 5 A
+            if (!have_data || (now - t_valid) > 60000UL) {
+              id(charging_a) = 5; id(discharging_a) = 5;
+              id(g_dis_lim) = 5; id(g_chg_lim) = 5;
+              dis_out = 0; chg_out = 0;
+            }
+            return;
+          }
+          if (!have_data) { have_data = true; t_first = now; }
+          t_valid = now;
+
+          const float min_mv = min_v * 1000.0f;
+          const float max_mv = max_v * 1000.0f;
+          const float i_dis  = cur < 0 ? -cur : 0.0f;
+
+          // ---- hoc he so sut ap k tu buoc nhay dong >= 8 A -----------------
+          if (!isnan(prev_vmin) && !isnan(prev_i)) {
+            float di = prev_i - cur;            // + khi dong xa tang
+            float dv = prev_vmin - min_mv;      // + khi ap sut
+            if (std::fabs(di) >= 8.0f) {
+              float ks = dv / di;
+              if (ks >= 0.3f && ks <= 4.0f) {
+                k_run = 0.9f * k_run + 0.1f * ks;
+                if (now - t_ksave > 600000UL && std::fabs(k_run - id(g_k_est)) > 0.05f) {
+                  id(g_k_est) = k_run;
+                  t_ksave = now;
+                  ESP_LOGW("bms_ctl", "k -> %.2f mV/A", k_run);
+                }
+              }
+            }
+          }
+          prev_vmin = min_mv; prev_i = cur;
+
+          // ---- dien ap nghi uoc luong + loc EMA (~5 s) ----------------------
+          // dong co dau (cur > 0 sac): lien tuc khi doi chieu, khong con buoc nhay
+          float vrest_min = min_mv - k_run * cur;
+          float vrest_max = max_mv - 0.7f * k_run * cur;
+          if (isnan(vmin_s)) { vmin_s = vrest_min; vmax_s = vrest_max; }
+          vmin_s += 0.2f * (vrest_min - vmin_s);
+          vmax_s += 0.2f * (vrest_max - vmax_s);
+
+          const float cells = (!isnan(id(battery_strings).state) && id(battery_strings).state > 0)
+                              ? id(battery_strings).state : 16.0f;
+          const float bms_uvp = isnan(id(bms_cell_uvp).state) ? 0.0f     : id(bms_cell_uvp).state * 1000.0f;
+          const float bms_ovp = isnan(id(bms_cell_ovp).state) ? 99999.0f : id(bms_cell_ovp).state * 1000.0f;
+          const float uvp_eff = std::max(uvp_sl, bms_uvp > 0 ? bms_uvp + 15.0f : 0.0f);
+          const float ovp_eff = std::min(ovp_sl, bms_ovp - 20.0f);
+
+          const bool auto_d = id(can_switch_auto_discharge_current).state;
+          const bool auto_c = id(can_switch_auto_charge_current).state;
+          const bool dis_en = id(switch_discharging).state;
+          const bool chg_en = id(switch_charging).state;
+
+          // ---- XA --------------------------------------------------------
+          const float head   = vmin_s - uvp_eff;
+          const float k_safe = std::max(1.0f, 1.3f * k_run);
+          float dcl_t = head > 0 ? head / k_safe : 0.0f;
+          // V15: trong vung latch (head < 15 mV) giu san 5 A cho toi khi STOP cat han.
+          // (Lop CAN van gui >= 5 A, nen san nay chi lam cho gia tri tinh noi bo khop thuc te.)
+          if (id(g_dis_latch) && !id(g_dis_stop)) dcl_t = std::max(dcl_t, FLOOR_A);
+          dcl_t = std::min(dcl_t, max_dis);
+          bool brake = (bms_uvp > 0 && i_dis > 5.0f && min_mv <= bms_uvp + 10.0f);
+          if (brake) dcl_t = std::min(dcl_t, std::max(5.0f, 0.5f * i_dis));
+          if (brake && !was_brake)
+            ESP_LOGW("bms_ctl", "BRAKE: min cell %.0f mV near BMS UVP %.0f, I=%.1fA", min_mv, bms_uvp, i_dis);
+          was_brake = brake;
+          if (!init_out) { dis_out = dcl_t; }   // lan dau: vao thang gia tri tinh tu dien ap nghi
+          if (dcl_t < dis_out) dis_out = dcl_t;
+          else                 dis_out = std::min(dcl_t, dis_out + 3.0f * dt_s);
+
+          // ---- SAC -------------------------------------------------------
+          const float window = std::max(gap, 25.0f);
+          const float taper_start = ovp_eff - window;
+          float pos = (vmax_s - taper_start) / window;
+          pos = std::max(0.0f, std::min(1.0f, pos));
+          float ccl_t = max_chg * (1.0f - pos) * (1.0f - pos);
+
+          const float cap_ah = id(total_battery_capacity_setting).state;
+          float c_term = (!isnan(cap_ah) && cap_ah > 0) ? cap_ah / 20.0f : 14.0f;
+          c_term = std::max(2.0f, std::min(15.0f, c_term));
+          const bool in_cv = (vmax_s >= taper_start);
+          // Chot EOC: o vung CV (dien ap nghi cell cao nhat >= taper_start) va dong < C/20
+          // lien tuc 60 s. Dong ~0 cung tinh (cell cao khi nghi = day), chi loai xa that.
+          if (in_cv && cur > -0.5f && cur < c_term) cterm_ms += (uint32_t)(dt_s * 1000.0f);
+          else                                      cterm_ms = 0;
+          if (!id(eoc) && cterm_ms >= 60000UL) {
+            id(eoc) = true;
+            eoc_net_ah = 0.0f;
+            auto t = id(my_time).now();
+            if (t.is_valid()) id(eoc_timestamp) = t.timestamp;
+            id(cv_counter) = id(cv_counter) + 1;
+            ESP_LOGW("bms_ctl", "EOC C/20: Vmax_rest=%.0f I=%.1fA < %.1fA", vmax_s, cur, c_term);
+          }
+          // Xoa EOC: chi khi da xa that su (tong Ah rong >= 3% dung luong, toi thieu 1.5 Ah)
+          // hoac dien ap nghi tut han khoi vung CV. Xa vai ampe trong vai giay (may che,
+          // tai nhay) khong lam EOC / SOC 100 / CCL=0 nhay qua lai.
+          if (id(eoc)) {
+            eoc_net_ah -= cur * dt_s / 3600.0f;           // xa (cur<0) cong, sac tru
+            if (eoc_net_ah < 0.0f) eoc_net_ah = 0.0f;
+            const float clear_ah = std::max(1.5f, ((!isnan(cap_ah) && cap_ah > 0) ? cap_ah : 100.0f) * 0.03f);
+            const bool by_ah = eoc_net_ah >= clear_ah;
+            const bool by_v  = vmax_s < taper_start - 3.0f * window;
+            if (by_ah || by_v) {
+              id(eoc) = false; cterm_ms = 0;
+              ESP_LOGW("bms_ctl", "EOC cleared (%s): net %.2f Ah, Vmax_rest=%.0f", by_ah ? "Ah" : "V", eoc_net_ah, vmax_s);
+              eoc_net_ah = 0.0f;
+            }
+          }
+          if (id(eoc)) ccl_t = 0.0f;
+          if (!init_out) { chg_out = ccl_t; init_out = true; }
+          if (ccl_t < chg_out) chg_out = ccl_t;
+          else                 chg_out = std::min(ccl_t, chg_out + 2.0f * dt_s);
+
+          // ---- cho phep / tay --------------------------------------------
+          if (id(g_dis_stop)) dis_out = 0.0f;   // STOP: lan nha sau ramp lai tu 0 (3 A/s)
+          float dis_final = auto_d ? dis_out : max_dis;
+          float chg_final = auto_c ? chg_out : max_chg;
+          if (id(g_dis_stop)) dis_final = 0.0f;
+          if (!dis_en) dis_final = 0.0f;
+          if (!chg_en) chg_final = 0.0f;
+          // 3 s dau sau khi co du lieu: 5 A (cho EMA on dinh)
+          if ((now - t_first) < 3000UL) { dis_final = std::min(dis_final, 5.0f); chg_final = std::min(chg_final, 5.0f); }
+          dis_final = std::max(0.0f, std::min(dis_final, max_dis));
+          chg_final = std::max(0.0f, std::min(chg_final, max_chg));
+
+          id(discharging_a) = (int) dis_final;
+          id(charging_a)    = (int) chg_final;
+          id(g_dis_lim) = dis_final;
+          id(g_chg_lim) = chg_final;
+          id(g_head_mv) = head;
+          if (std::fabs(dis_final - last_pub_d) >= 0.5f) { id(adaptive_discharging_current).publish_state(dis_final); last_pub_d = dis_final; }
+          if (std::fabs(chg_final - last_pub_c) >= 0.5f) { id(adaptive_charging_current).publish_state(chg_final);    last_pub_c = chg_final; }
+
+          // ---- SOC bao cho inverter (latch co hysteresis) -----------------
+          if (cur > 3.0f) chg_hold_ms += (uint32_t)(dt_s * 1000.0f); else chg_hold_ms = 0;
+          // Latch co hysteresis that su: BAT sau head<15 mV lien tuc 5 s; TAT khi head>60 mV
+          // hoac (sac >3 A lien tuc 10 s VA head>30 mV). Khoang 15..30 mV la vung chet,
+          // va moi lan doi trang thai cach nhau >= 15 s => khong the nhap nhay 20/21.
+          {
+            const bool dwell_ok = (now - t_latch) >= 15000UL;
+            if (!id(g_dis_latch)) {
+              if (head < 15.0f) latch_on_ms += (uint32_t)(dt_s * 1000.0f); else latch_on_ms = 0;
+              if (latch_on_ms >= 5000UL && dwell_ok) {
+                id(g_dis_latch) = true; t_latch = now;
+                ESP_LOGW("bms_ctl", "SOC latch ON: head=%.0f mV Vrest=%.0f UVP_eff=%.0f", head, vmin_s, uvp_eff);
+              }
+            } else {
+              latch_on_ms = 0;
+              const bool v_release   = head > 60.0f;
+              const bool chg_release = chg_hold_ms >= 10000UL && head > 30.0f;
+              if ((v_release || chg_release) && dwell_ok) {
+                id(g_dis_latch) = false; t_latch = now;
+                ESP_LOGW("bms_ctl", "SOC latch OFF (%s): head=%.0f mV", v_release ? "V" : "chg", head);
+                if (id(g_dis_stop)) {
+                  id(g_dis_stop) = false;
+                  ESP_LOGW("bms_ctl", "DIS STOP released (%s): head=%.0f mV", v_release ? "V" : "chg", head);
+                }
+              }
+            }
+          }
+          // ---- V15: STOP (cat xa that su) ---------------------------------
+          // Vao STOP khi dang latch va head <= 4 mV lien tuc 10 s, hoac Vmin tho
+          // <= UVP_eff - 3 mV lien tuc 5 s (luoi an toan khi uoc luong dien ap nghi sai).
+          // Nha chi qua nhanh nha latch o tren (sac that), dien ap hoi khong nha duoc.
+          if (!id(g_dis_stop)) {
+            if (id(g_dis_latch) && head <= STOP_HEAD_MV) stop_ms += (uint32_t)(dt_s * 1000.0f); else stop_ms = 0;
+            if (min_mv <= uvp_eff - 3.0f)                rawtrip_ms += (uint32_t)(dt_s * 1000.0f); else rawtrip_ms = 0;
+            if (stop_ms >= STOP_DWELL || rawtrip_ms >= RAW_DWELL) {
+              id(g_dis_stop) = true;
+              if (!id(g_dis_latch)) { id(g_dis_latch) = true; t_latch = now; }
+              ESP_LOGW("bms_ctl", "DIS STOP: %s head=%.0f mV Vmin=%.0f Vrest=%.0f UVP_eff=%.0f I=%.1fA",
+                       rawtrip_ms >= RAW_DWELL ? "raw Vmin" : "head", head, min_mv, vmin_s, uvp_eff, cur);
+              stop_ms = 0; rawtrip_ms = 0;
+            }
+          } else {
+            stop_ms = 0; rawtrip_ms = 0;
+          }
+          {
+            const float stop = id(can_soc_stop_discharging).state;
+            const float cr   = id(capacity_remaining).state;
+            const uint16_t base = isnan(cr) ? 0 : (uint16_t) cr;
+            uint16_t soc;
+            if (id(eoc))                 soc = 100;
+            else if (base >= 98)         soc = (max_mv <= ovp_sl) ? 98 : base;
+            else if (id(g_dis_latch))    soc = (uint16_t) stop;
+            else                         soc = std::max<uint16_t>(base, (uint16_t) stop + 1);
+            id(report_soc) = soc;
+          }
+
+          // ---- trang thai cho HA ------------------------------------------
+          if (!(id(errors_bitmask).state > 1)) {
+            if (id(eoc))             id(charge_status) = "FULL";
+            else if (cur > 0.5f)     id(charge_status) = "Charging";
+            else if (cur < -0.5f)    id(charge_status) = "Discharging";
+            else                     id(charge_status) = "Wait";
+          }
+
+          // ---- CVL / DVL (rate limit 0.5 V/s) ------------------------------
+          float cvl_t = (max_cv / 1000.0f) * cells;
+          float dvl_t = (uvp_eff - 15.0f) * cells / 1000.0f - 0.3f;
+          if (last_cvl < 0.0f) { last_cvl = cvl_t; last_dvl = dvl_t; }
+          cvl_t = std::max(last_cvl - 0.5f, std::min(last_cvl + 0.5f, cvl_t));
+          dvl_t = std::max(last_dvl - 0.5f, std::min(last_dvl + 0.5f, dvl_t));
+          last_cvl = cvl_t; last_dvl = dvl_t;
+          id(g_cvl_v) = cvl_t;
+          id(g_dvl_v) = dvl_t;
+
+          if (now - t_log > 60000UL) {
+            t_log = now;
+            ESP_LOGW("bms_ctl", "I=%.1fA Vmin=%.0f Vrest=%.0f head=%.0f k=%.2f DCL=%.0f CCL=%.0f SOC=%u latch=%d stop=%d",
+                     cur, min_mv, vmin_s, head, k_run, dis_final, chg_final,
+                     (unsigned) id(report_soc), (int) id(g_dis_latch), (int) id(g_dis_stop));
+          }
+
+
+# =================================================================
+# STATUS
+# =================================================================
+text_sensor:
+  - platform: template
+    name: "CCCV Phase"
+    id: adaptive_status
+    update_interval: 2s
+    lambda: |-
+      float cur    = id(current).state;
+      float max_mv = id(max_cell_voltage).state * 1000.0f;
+      float min_mv = id(min_cell_voltage).state * 1000.0f;
+      float ovp    = id(can_over_voltage_protection).state;
+      float uvp    = id(can_under_voltage_protection).state;
+      if (isnan(cur) || isnan(max_mv) || isnan(min_mv)) return {"NO DATA"};
+      std::string s;
+      if (id(eoc)) {
+        s = "FULL EOC";
+      } else if (id(g_dis_stop)) {
+        s = "DIS STOP (low V, cho sac)";
+      } else if (id(g_dis_latch)) {
+        s = "LATCH low V (san 5A)";
+      } else if (cur > 0.5f) {
+        s = "CHG " + to_string((int) cur) + "A lim " + to_string((int) id(g_chg_lim)) + "A";
+      } else if (cur < -0.5f) {
+        s = "DIS " + to_string((int) -cur) + "A lim " + to_string((int) id(g_dis_lim)) + "A";
+      } else {
+        s = "IDLE lim D" + to_string((int) id(g_dis_lim)) + "/C" + to_string((int) id(g_chg_lim)) + "A";
+      }
+      s += " h=" + to_string((int) id(g_head_mv)) + "mV k=" + to_string((int) (id(g_k_est) * 100)) + "e-2";
+      if (max_mv > ovp - 20) s += " OVP!";
+      if (min_mv < uvp + 20) s += " UVP!";
+      return {s};
+
+  - platform: template
+    name: "Battery Health"
+    id: battery_health
+    update_interval: 30s
+    lambda: |-
+      float dv = (id(max_cell_voltage).state - id(min_cell_voltage).state) * 1000.0f;
+      std::string h;
+      if      (dv <  5.0f) h = "EXCELLENT";
+      else if (dv < 15.0f) h = "GOOD";
+      else if (dv < 30.0f) h = "FAIR";
+      else                  h = "POOR";
+      return {h + " (dV=" + to_string((int)dv) + "mV)"};
+
+  - platform: template
+    name: "LFP Settings Check"
+    id: chemistry_check
+    update_interval: 30s
+    lambda: |-
+      float ovp  = id(can_over_voltage_protection).state;
+      float uvp  = id(can_under_voltage_protection).state;
+      float gap  = id(voltage_recovery_gap).state;
+      float mcv  = id(max_charge_voltage).state;
+      std::vector<std::string> w;
+      if (ovp > 3650.0f) w.push_back("OVP>3650 HUY HOAI!");
+      if (uvp < 2500.0f) w.push_back("UVP<2500 HUY HOAI!");
+      if (ovp > 3550.0f && ovp <= 3650.0f) w.push_back("OVP>3550 tuoi tho giam");
+      if (uvp < 2800.0f && uvp >= 2500.0f) w.push_back("UVP<2800 xa sau");
+      if (mcv > ovp) w.push_back("MaxChgV>OVP: BMS se ngat lien tuc!");
+      float td = uvp + gap, tc = ovp - gap;
+      if (td >= ovp) w.push_back("UVP+gap>=OVP!");
+      if (tc <= uvp) w.push_back("OVP-gap<=UVP!");
+      float mid = tc - td;
+      if (mid < 20.0f) w.push_back("Normal zone " + to_string((int)mid) + "mV narrow");
+      if (w.empty()) {
+        float range = ovp - uvp;
+        return {"OK range=" + to_string((int)range)
+                + " td=" + to_string((int)td)
+                + " tc=" + to_string((int)tc)
+                + " mid=" + to_string((int)mid)};
+      }
+      std::string r;
+      for (auto& s : w) r += s + " | ";
+      return {r};

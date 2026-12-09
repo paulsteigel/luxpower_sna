@@ -65,3 +65,11 @@ globals:
     type: float
     restore_value: no
     initial_value: '0.0'
+
+  # ── Discharge STOP (V15): controller -> CAN ────────────────────
+  # true  => 0x351 DCL = 0 va 0x35C bit6 (discharge enable) = 0.
+  # Controller cu (V12-V14) khong bao gio dat, nen hanh vi cu khong doi.
+  - id: g_dis_stop
+    type: bool
+    restore_value: no
+    initial_value: 'false'

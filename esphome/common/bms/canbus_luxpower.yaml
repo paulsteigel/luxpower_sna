@@ -179,7 +179,8 @@ interval:
                       static int last_dcl = 5;
 
                       int target_ccl = (id(charging_a)    > 0) ? id(charging_a)    : 5;
-                      int target_dcl = (id(discharging_a) > 0) ? id(discharging_a) : 5;
+                      // g_dis_stop (V15): cat xa that su -> DCL = 0 (khong con san 5 A)
+                      int target_dcl = id(g_dis_stop) ? 0 : ((id(discharging_a) > 0) ? id(discharging_a) : 5);
 
                       if (target_ccl < last_ccl) target_ccl = std::max(target_ccl, last_ccl - ${can_ramp_down});
                       else                        target_ccl = std::min(target_ccl, last_ccl + ${can_ramp_up});
@@ -375,8 +376,8 @@ interval:
 
                       if (id(charging_switch).state && id(switch_charging).state)
                         m[0] |= 0x80;   // Bit7: Charge enable
-                      if (id(discharging_switch).state && id(switch_discharging).state)
-                        m[0] |= 0x40;   // Bit6: Discharge enable
+                      if (id(discharging_switch).state && id(switch_discharging).state && !id(g_dis_stop))
+                        m[0] |= 0x40;   // Bit6: Discharge enable (tat khi g_dis_stop)
 
                       // Bytes 2-3: Charge cycle count
                       uint16_t cyc = uint16_t(id(charging_cycles).state);
