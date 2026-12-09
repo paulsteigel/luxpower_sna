@@ -729,7 +729,7 @@ class LuxpowerSNAComponent : public Component {
 
     // ---- Status text tables ----
     static const char *STATUS_TEXTS[193];
-    static const char *BAT_STATUS_TEXTS[17];
+    static const char *BAT_STATUS_TEXTS[4];
 
     // ---- Sensor pointers (bank 0) ----
     text_sensor::TextSensor *lux_status_text_{nullptr};

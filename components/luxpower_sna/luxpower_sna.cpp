@@ -32,13 +32,15 @@ const char *LuxpowerSNAComponent::STATUS_TEXTS[193] = {
     // remaining slots stay nullptr (zero-init)
 };
 
-const char *LuxpowerSNAComponent::BAT_STATUS_TEXTS[17] = {
+// Inverter-side BMS status (bat_status_inv) is a bit field: bit 0 = charge allowed,
+// bit 1 = discharge allowed (bit 4 = BMS force-charge request, not shown as text).
+// Index = status & 3, so every combination decodes (the old whole-value table showed
+// "Unknown" for value 1, and for any value with extra bits set such as 19).
+const char *LuxpowerSNAComponent::BAT_STATUS_TEXTS[4] = {
     "Charge Forbidden & Discharge Forbidden",
-    "Unknown",
+    "Charge Allowed & Discharge Forbidden",
     "Charge Forbidden & Discharge Allowed",
-    "Charge Allowed & Discharge Allowed",
-    "", "", "", "", "", "", "", "", "", "", "", "",
-    "Charge Allowed & Discharge Forbidden"
+    "Charge Allowed & Discharge Allowed"
 };
 
 // ---------------------------------------------------------------------------
@@ -923,12 +925,7 @@ void LuxpowerSNAComponent::process_bank2_(const Bank2 &d) {
     pub(min_cell_t_, min_t / 10.0f);
     pub(bat_cycles_, (float)d.bat_cycle_count);
     pub(p_load2_,    (float)d.p_load2);
-    uint8_t bs = (uint8_t)(d.bat_status_inv < 17 ? d.bat_status_inv : 16);
-    if (BAT_STATUS_TEXTS[bs] && strlen(BAT_STATUS_TEXTS[bs]) > 0) {
-        pub(lux_bat_status_text_, BAT_STATUS_TEXTS[bs]);
-    } else {
-        pub(lux_bat_status_text_, "Unknown Battery Status");
-    }
+    pub(lux_bat_status_text_, BAT_STATUS_TEXTS[d.bat_status_inv & 0x03]);
 }
 
 // ---------------------------------------------------------------------------
