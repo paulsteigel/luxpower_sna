@@ -423,6 +423,7 @@ class LuxpowerSNAComponent : public Component {
     // (not just left at 0 in the cache). Read-modify-write controls must check it.
     // Diagnostic: log raw hold registers (first receipt as hex rows, later only changes).
     void set_hold_dump(bool v) { hold_dump_ = v; }
+    void set_respond_to_heartbeat(bool v) { respond_to_heartbeat_ = v; }
     bool hold_ready(uint16_t reg) const {
         return reg < 280 && (hold_seen_[reg >> 3] & (1u << (reg & 7)));
     }
@@ -705,6 +706,8 @@ class LuxpowerSNAComponent : public Component {
     // ---- Hold register cache (reg 0-239) ----
     uint16_t hold_regs_[280] = {};   // 0-239 normal polling, 240-279 only read when hold_dump is on
     bool     hold_dump_      = false;
+    bool     respond_to_heartbeat_ = false;  // echo dongle heartbeats (offline mode only)
+    uint32_t heartbeats_seen_ = 0;
     uint16_t dumped_starts_[16] = {};  // block start registers already dumped
     uint32_t dumped_at_[16] = {};      // millis() of the last dump of each block
     uint8_t  dumped_n_       = 0;

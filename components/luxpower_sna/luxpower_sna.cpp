@@ -539,8 +539,12 @@ void LuxpowerSNAComponent::process_packet_(const uint8_t *buf, size_t len) {
     ESP_LOGV(TAG, "Packet tcp_fn=0x%02X len=%u", tcp_fn, (unsigned)len);
 
     if (tcp_fn == LUX_TCP_HEARTBEAT) {
-        ESP_LOGD(TAG, "Heartbeat – echoing back");
-        send_heartbeat_response_(buf, len);
+        // Online (default): the LuxPower cloud answers the dongle's heartbeat. Echoing it
+        // as well gives the dongle two answers and can make it drop sessions (GuyBW's
+        // LuxPython only echoes in "offline" mode for the same reason).
+        if (++heartbeats_seen_ == 1)
+            ESP_LOGI(TAG, "Heartbeat from dongle (echo %s)", respond_to_heartbeat_ ? "on" : "off");
+        if (respond_to_heartbeat_) send_heartbeat_response_(buf, len);
         return;
     }
 

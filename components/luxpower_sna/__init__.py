@@ -11,6 +11,7 @@ CONF_INVERTER_SERIAL      = "inverter_serial"
 CONF_HOLD_UPDATE_INTERVAL = "hold_update_interval"
 CONF_LUXPOWER_SNA_ID      = "luxpower_sna_id"
 CONF_HOLD_DUMP            = "hold_dump"
+CONF_RESPOND_HEARTBEAT    = "respond_to_heartbeat"
 CONF_HOST_TEXT_ID         = "host_text_id"   # ← optional: wire scan result → text entity
 
 DEPENDENCIES = ["wifi"]
@@ -34,6 +35,7 @@ CONFIG_SCHEMA = cv.Schema({
     cv.Optional(CONF_UPDATE_INTERVAL,      default="20s"): cv.update_interval,
     cv.Optional(CONF_HOLD_UPDATE_INTERVAL, default="60s"): cv.update_interval,
     cv.Optional(CONF_HOLD_DUMP, default=False): cv.boolean,
+    cv.Optional(CONF_RESPOND_HEARTBEAT, default=False): cv.boolean,
     cv.Optional(CONF_HOST_TEXT_ID): cv.use_id(text.Text),  # ← new
 }).extend(cv.COMPONENT_SCHEMA)
 
@@ -58,6 +60,7 @@ async def to_code(config):
     cg.add(var.set_update_interval(config[CONF_UPDATE_INTERVAL]))
     cg.add(var.set_hold_update_interval(config[CONF_HOLD_UPDATE_INTERVAL]))
     cg.add(var.set_hold_dump(config[CONF_HOLD_DUMP]))
+    cg.add(var.set_respond_to_heartbeat(config[CONF_RESPOND_HEARTBEAT]))
 
     # Wire up host text entity so scan result writes back to lux_config_host
     if CONF_HOST_TEXT_ID in config:
