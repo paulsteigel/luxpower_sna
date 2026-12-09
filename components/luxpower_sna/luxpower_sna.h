@@ -36,6 +36,15 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#ifdef USE_ESP32
+// Only for the manual "ARP Kick Dongle Off Cloud" diagnostic button (see .cpp):
+// reads our own lwIP ARP cache and sends one raw 802.3 frame via the WiFi driver.
+#include "lwip/netif.h"
+#include "lwip/etharp.h"
+#include "esp_wifi.h"
+#include "esp_private/wifi.h"   // esp_wifi_internal_tx()
+#endif
+
 // ioctl(FIONBIO) is used instead of fcntl(O_NONBLOCK) for IDF socket compatibility
 #include <queue>
 #include <vector>
@@ -310,7 +319,7 @@ struct HoldFlagBinding {        // (raw & mask) == mask
 // ---------------------------------------------------------------------------
 class LuxpowerSNAButton : public button::Button, public Component {
  public:
-    enum class Action : uint8_t { RESTART, RESET_ALL, SCAN_DONGLE };
+    enum class Action : uint8_t { RESTART, RESET_ALL, SCAN_DONGLE, ARP_KICK_DONGLE };
 
     void set_parent(LuxpowerSNAComponent *parent) { parent_ = parent; }
     void set_action(Action a)                      { action_ = a; }
@@ -432,6 +441,12 @@ class LuxpowerSNAComponent : public Component {
     void action_restart();
     void action_reset_all();
     void action_scan_dongle();  // ← all scan logic here, NOT in Button
+    // Manual diagnostic (owner-triggered only, never automatic): briefly makes the
+    // dongle believe our own MAC is the gateway, so it can't reach the LuxPower cloud,
+    // then restores the real gateway MAC. Some dongles are reported to restart their
+    // own network stack after a while without the cloud link; this tests that without
+    // touching the router. See tick_arp_kick_() for the (non-blocking) state machine.
+    void action_arp_kick_dongle();
 
     // ---- Sensor setters (Section 1 – bank 0) ----
     void set_lux_status_text_sensor(text_sensor::TextSensor *s)         { lux_status_text_ = s; }
@@ -698,6 +713,31 @@ class LuxpowerSNAComponent : public Component {
     void     note_connect_failure_(int err);
     void     note_link_up_();
     void     publish_link_health_(uint32_t now);
+
+#ifdef USE_ESP32
+    // ---- ARP kick (manual diagnostic): force the dongle off its cloud path ----
+    enum class ArpKickPhase : uint8_t { DONE, RESOLVING, SPOOFING, RESTORING };
+    static const uint32_t ARP_KICK_SECONDS      = 120;  // how long to keep the dongle cut off
+    static const uint32_t ARP_KICK_SEND_MS      = 2000; // re-send cadence while cut off
+    static const uint8_t  ARP_KICK_RESTORE_N    = 5;    // corrective frames sent at the end
+    static const uint8_t  ARP_KICK_MAX_ATTEMPTS = 10;   // give up resolving MACs after this many tries
+    ArpKickPhase arp_kick_phase_{ArpKickPhase::DONE};
+    uint32_t     arp_kick_next_action_ms_{0};
+    uint32_t     arp_kick_deadline_ms_{0};
+    uint8_t      arp_kick_attempts_{0};
+    uint8_t      arp_kick_restore_count_{0};
+    uint32_t     arp_kick_sent_{0};
+    ip4_addr_t   arp_kick_gw_ip_{};
+    ip4_addr_t   arp_kick_dongle_ip_{};
+    uint8_t      arp_kick_my_mac_[6]{};
+    uint8_t      arp_kick_gw_mac_[6]{};
+    uint8_t      arp_kick_dongle_mac_[6]{};
+    void build_arp_reply_frame_(uint8_t *frame, const uint8_t *eth_dst,
+                                 const uint8_t *arp_sender_mac,
+                                 const ip4_addr_t &arp_sender_ip,
+                                 const ip4_addr_t &arp_target_ip) const;
+    void tick_arp_kick_(uint32_t now);
+#endif
 
     // ---- Receive buffer ----
     uint8_t  recv_buf_[512];

@@ -256,6 +256,14 @@ button:
       name: "lux_${name} Scan Dongle IP"
       icon: "mdi:search"
       entity_category: config
+    # Manual diagnostic only — press by hand, never from an automation. Cuts the
+    # dongle off its own gateway (ARP, unicast, nothing else on the LAN touched)
+    # for 120s then restores it, to test whether losing the cloud link makes a
+    # stuck dongle restart. See action_arp_kick_dongle() in luxpower_sna.cpp.
+    arp_kick_dongle:
+      name: "lux_${name} ARP Kick Dongle Off Cloud (test)"
+      icon: "mdi:access-point-network-off"
+      entity_category: config
     # reset_all is commented – dangerous, uncomment only when needed
     # reset_all:
     #   name: "lux_${name} Reset All Settings"

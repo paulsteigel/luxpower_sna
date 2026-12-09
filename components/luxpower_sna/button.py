@@ -13,6 +13,8 @@ BUTTONS = {
     "restart":   (ButtonAction.RESTART,   "mdi:restart"),
     "reset_all": (ButtonAction.RESET_ALL, "mdi:restore"),
     "scan_luxpower_dongle": (ButtonAction.SCAN_DONGLE, "mdi:search"),
+    # Manual diagnostic, owner-triggered only: see action_arp_kick_dongle() in luxpower_sna.cpp.
+    "arp_kick_dongle": (ButtonAction.ARP_KICK_DONGLE, "mdi:access-point-network-off"),
 }
 
 CONFIG_SCHEMA = cv.Schema({

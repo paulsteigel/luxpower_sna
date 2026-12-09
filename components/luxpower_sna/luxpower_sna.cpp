@@ -89,6 +89,9 @@ void LuxpowerSNAComponent::dump_config() {
 void LuxpowerSNAComponent::loop() {
     uint32_t now = esphome::millis();
     publish_link_health_(now);
+#ifdef USE_ESP32
+    tick_arp_kick_(now);
+#endif
 
     // ── Watchdog + progress UI while the scan task is running ─────────────
     // Heartbeat-based: the task pulses scan_heartbeat_ms_ after every batch and
@@ -1138,6 +1141,7 @@ void LuxpowerSNAButton::press_action() {
         case Action::RESTART:    parent_->action_restart();      break;
         case Action::RESET_ALL:  parent_->action_reset_all();    break;
         case Action::SCAN_DONGLE:parent_->action_scan_dongle();  break;
+        case Action::ARP_KICK_DONGLE: parent_->action_arp_kick_dongle(); break;
     }
 }
 
@@ -1153,6 +1157,164 @@ void LuxpowerSNAComponent::action_reset_all() {
     ESP_LOGW(TAG, "Inverter RESET ALL SETTINGS – writing reg 11 = 2");
     queue_write(11, 2);
 }
+
+// ---------------------------------------------------------------------------
+// ARP kick (manual diagnostic, owner-triggered only – never called automatically)
+//
+// Some LUX dongles are reported to refuse every new local TCP connection until
+// they are power-cycled, even though nothing else on the local port 8000 side
+// changed. One theory: the dongle only resets its own network stack once it
+// notices it has lost its path to the LuxPower cloud for a while. This action
+// tests that without touching the router: it tells the dongle (and ONLY the
+// dongle — a single unicast frame, nothing broadcast) that the default
+// gateway now lives at our own MAC address, which black-holes its
+// outbound-to-cloud traffic while leaving our own LAN-local polling of the
+// dongle on port 8000 untouched (that never crosses the gateway). After a
+// bounded window it always restores the real gateway MAC, whether or not
+// anything else happened — never left to the dongle's own ARP cache timeout.
+// ---------------------------------------------------------------------------
+void LuxpowerSNAComponent::action_arp_kick_dongle() {
+#ifdef USE_ESP32
+    if (arp_kick_phase_ != ArpKickPhase::DONE) {
+        ESP_LOGW(TAG, "ARP kick: already running, ignoring press");
+        return;
+    }
+    if (host_.empty()) {
+        ESP_LOGW(TAG, "ARP kick: no dongle host configured");
+        return;
+    }
+    struct in_addr dongle_addr{};
+    if (inet_pton(AF_INET, host_.c_str(), &dongle_addr) != 1) {
+        ESP_LOGW(TAG, "ARP kick: host '%s' is not a plain IPv4 address", host_.c_str());
+        return;
+    }
+    esp_netif_ip_info_t ip_info{};
+    if (esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip_info) != ESP_OK
+        || ip_info.gw.addr == 0) {
+        ESP_LOGW(TAG, "ARP kick: could not read our own gateway IP");
+        return;
+    }
+    if (esp_wifi_get_mac(WIFI_IF_STA, arp_kick_my_mac_) != ESP_OK) {
+        ESP_LOGW(TAG, "ARP kick: could not read our own MAC");
+        return;
+    }
+    arp_kick_dongle_ip_.addr = dongle_addr.s_addr;
+    arp_kick_gw_ip_.addr     = ip_info.gw.addr;
+    arp_kick_attempts_       = 0;
+    arp_kick_phase_          = ArpKickPhase::RESOLVING;
+    arp_kick_next_action_ms_ = millis();
+    ESP_LOGW(TAG, "ARP kick: starting — will cut %s off its gateway for %u s, then restore",
+             host_.c_str(), (unsigned) ARP_KICK_SECONDS);
+#else
+    ESP_LOGW(TAG, "ARP kick: not supported on this platform");
+#endif
+}
+
+#ifdef USE_ESP32
+void LuxpowerSNAComponent::build_arp_reply_frame_(uint8_t *frame, const uint8_t *eth_dst,
+                                                   const uint8_t *arp_sender_mac,
+                                                   const ip4_addr_t &arp_sender_ip,
+                                                   const ip4_addr_t &arp_target_ip) const {
+    // Ethernet header: dst = the one host we're talking to, src = our REAL radio MAC
+    // (never forged at layer 2 — only the ARP payload below carries the lie, or the fix).
+    memcpy(frame + 0, eth_dst, 6);
+    memcpy(frame + 6, arp_kick_my_mac_, 6);
+    frame[12] = 0x08; frame[13] = 0x06;              // EtherType: ARP
+    // ARP payload (28 bytes)
+    frame[14] = 0x00; frame[15] = 0x01;              // htype: Ethernet
+    frame[16] = 0x08; frame[17] = 0x00;              // ptype: IPv4
+    frame[18] = 6; frame[19] = 4;                    // hlen, plen
+    frame[20] = 0x00; frame[21] = 0x02;              // opcode: reply
+    memcpy(frame + 22, arp_sender_mac, 6);
+    memcpy(frame + 28, &arp_sender_ip.addr, 4);
+    memcpy(frame + 32, eth_dst, 6);
+    memcpy(frame + 38, &arp_target_ip.addr, 4);
+}
+
+void LuxpowerSNAComponent::tick_arp_kick_(uint32_t now) {
+    if (arp_kick_phase_ == ArpKickPhase::DONE) return;
+    if ((int32_t)(now - arp_kick_next_action_ms_) < 0) return;
+
+    switch (arp_kick_phase_) {
+    case ArpKickPhase::RESOLVING: {
+        struct netif *nif = netif_default;
+        struct eth_addr *gw_eth = nullptr, *dongle_eth = nullptr;
+        const ip4_addr_t *ip_ret = nullptr;
+        bool gw_ok = nif && etharp_find_addr(nif, &arp_kick_gw_ip_, &gw_eth, &ip_ret) >= 0;
+        bool dg_ok = nif && etharp_find_addr(nif, &arp_kick_dongle_ip_, &dongle_eth, &ip_ret) >= 0;
+        if (gw_ok && dg_ok) {
+            memcpy(arp_kick_gw_mac_, gw_eth->addr, 6);
+            memcpy(arp_kick_dongle_mac_, dongle_eth->addr, 6);
+            arp_kick_phase_          = ArpKickPhase::SPOOFING;
+            arp_kick_deadline_ms_    = now + ARP_KICK_SECONDS * 1000UL;
+            arp_kick_sent_           = 0;
+            arp_kick_next_action_ms_ = now;
+            ESP_LOGW(TAG, "ARP kick: resolved MACs, spoofing dongle's gateway entry now");
+        } else {
+            if (++arp_kick_attempts_ > ARP_KICK_MAX_ATTEMPTS) {
+                ESP_LOGW(TAG, "ARP kick: aborted — could not resolve MACs (gw=%d dongle=%d)",
+                         (int) gw_ok, (int) dg_ok);
+                arp_kick_phase_ = ArpKickPhase::DONE;
+                return;
+            }
+            // Nudge lwIP into resolving both: a tiny, harmless UDP datagram to each
+            // forces a normal ARP lookup, which lwIP then caches on its own — no
+            // need for us to build or sniff ARP requests ourselves.
+            int s = socket(AF_INET, SOCK_DGRAM, 0);
+            if (s >= 0) {
+                struct sockaddr_in a{};
+                a.sin_family = AF_INET;
+                a.sin_port   = htons(1);
+                if (!gw_ok) { a.sin_addr.s_addr = arp_kick_gw_ip_.addr;
+                              sendto(s, "", 0, 0, (struct sockaddr *) &a, sizeof(a)); }
+                if (!dg_ok) { a.sin_addr.s_addr = arp_kick_dongle_ip_.addr;
+                              sendto(s, "", 0, 0, (struct sockaddr *) &a, sizeof(a)); }
+                close(s);
+            }
+            arp_kick_next_action_ms_ = now + 2000;
+        }
+        break;
+    }
+    case ArpKickPhase::SPOOFING: {
+        uint8_t frame[42];
+        // ARP reply: "the gateway's IP now lives at OUR mac" — sent unicast, only
+        // the dongle ever sees this frame; nothing else on the LAN is touched.
+        build_arp_reply_frame_(frame, arp_kick_dongle_mac_, arp_kick_my_mac_,
+                                arp_kick_gw_ip_, arp_kick_dongle_ip_);
+        esp_wifi_internal_tx(WIFI_IF_STA, frame, sizeof(frame));
+        arp_kick_sent_++;
+        if ((int32_t)(now - arp_kick_deadline_ms_) >= 0) {
+            arp_kick_phase_          = ArpKickPhase::RESTORING;
+            arp_kick_restore_count_  = 0;
+            arp_kick_next_action_ms_ = now;
+            ESP_LOGW(TAG, "ARP kick: %u s window over (%u frames sent) — restoring real gateway",
+                     (unsigned) ARP_KICK_SECONDS, (unsigned) arp_kick_sent_);
+        } else {
+            arp_kick_next_action_ms_ = now + ARP_KICK_SEND_MS;
+        }
+        break;
+    }
+    case ArpKickPhase::RESTORING: {
+        uint8_t frame[42];
+        // Corrective ARP reply with the REAL gateway MAC — always sent, win or lose,
+        // so the dongle's cache is fixed immediately rather than left to time out.
+        build_arp_reply_frame_(frame, arp_kick_dongle_mac_, arp_kick_gw_mac_,
+                                arp_kick_gw_ip_, arp_kick_dongle_ip_);
+        esp_wifi_internal_tx(WIFI_IF_STA, frame, sizeof(frame));
+        if (++arp_kick_restore_count_ >= ARP_KICK_RESTORE_N) {
+            arp_kick_phase_ = ArpKickPhase::DONE;
+            ESP_LOGW(TAG, "ARP kick: done, dongle's gateway entry restored");
+        } else {
+            arp_kick_next_action_ms_ = now + 500;
+        }
+        break;
+    }
+    default:
+        arp_kick_phase_ = ArpKickPhase::DONE;
+        break;
+    }
+}
+#endif  // USE_ESP32
 
 // ---------------------------------------------------------------------------
 // LuxpowerSNATime
