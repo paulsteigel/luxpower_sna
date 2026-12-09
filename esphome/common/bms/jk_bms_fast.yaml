@@ -8,7 +8,13 @@
 #   * fast values (cell min/max, pack V, current): delta + heartbeat
 #   * everything else: throttle 15 s (the controller does not need it faster)
 #   * text sensors: published only when the text changes (text_sensors_fast.yaml)
-# The controller (charge_discharge_controller_v13.yaml) reads .state once per second.
+# The controller (charge_discharge_controller_v14.yaml) reads .state once per second.
+#
+# Entity budget (ESP32-S2, ~56 KB free heap): only the useful values are enabled. The
+# BMS settings (protection/recovery/delay, temperature limits, calibration, ...) and the
+# less useful flags are commented out below: uncomment one at a time if needed (each
+# enabled entity costs roughly 0.3-0.5 KB of heap). Entries with an `id:` are used by the
+# controller / CAN code and must stay enabled.
 # ============================================================
 external_components:
   - source: ${external_components_source}
@@ -35,8 +41,8 @@ binary_sensor:
   - platform: jk_bms
     balancing:
       name: "${name} balancing"
-    balancing_switch:
-      name: "${name} balancing switch"
+    # balancing_switch:
+    #   name: "${name} balancing switch"
     charging:
       name: "${name} charging"
     charging_switch:
@@ -47,8 +53,8 @@ binary_sensor:
     discharging_switch:
       id: discharging_switch
       name: "${name} discharging switch"
-    dedicated_charger_switch:
-      name: "${name} dedicated charger switch"
+    # dedicated_charger_switch:
+    #   name: "${name} dedicated charger switch"
 
 sensor:
   - platform: jk_bms
@@ -138,20 +144,20 @@ sensor:
       name: "${name} capacity remaining derived"
       filters:
         - throttle: 30s
-    temperature_sensors:
-      name: "${name} temperature sensors"
-      filters:
-        - throttle: 37s
+    # temperature_sensors:
+    #   name: "${name} temperature sensors"
+    #   filters:
+    #     - throttle: 37s
     charging_cycles:
       id: charging_cycles
       name: "${name} charging cycles"
       filters:
         - throttle: 24s
-    total_charging_cycle_capacity:
-      id: total_charging_cycle_capacity
-      name: "${name} total charging cycle capacity"
-      filters:
-        - throttle: 31s
+    # total_charging_cycle_capacity:
+    #   id: total_charging_cycle_capacity
+    #   name: "${name} total charging cycle capacity"
+    #   filters:
+    #     - throttle: 31s
     battery_strings:
       id: battery_strings
       name: "${name} battery strings"
@@ -164,146 +170,146 @@ sensor:
         - or:
             - delta: 0.5
             - heartbeat: 30s
-    operation_mode_bitmask:
-      name: "${name} operation mode bitmask"
-      filters:
-        - throttle: 25s
-    total_voltage_overvoltage_protection:
-      name: "${name} total voltage overvoltage protection"
-      filters:
-        - throttle: 32s
-    total_voltage_undervoltage_protection:
-      name: "${name} total voltage undervoltage protection"
-      filters:
-        - throttle: 39s
+    # operation_mode_bitmask:
+    #   name: "${name} operation mode bitmask"
+    #   filters:
+    #     - throttle: 25s
+    # total_voltage_overvoltage_protection:
+    #   name: "${name} total voltage overvoltage protection"
+    #   filters:
+    #     - throttle: 32s
+    # total_voltage_undervoltage_protection:
+    #   name: "${name} total voltage undervoltage protection"
+    #   filters:
+    #     - throttle: 39s
     cell_voltage_overvoltage_protection:
       name: "${name} cell voltage overvoltage protection"
       id: bms_cell_ovp
       filters:
         - throttle: 26s
-    cell_voltage_overvoltage_recovery:
-      name: "${name} cell voltage overvoltage recovery"
-      filters:
-        - throttle: 33s
-    cell_voltage_overvoltage_delay:
-      name: "${name} cell voltage overvoltage delay"
-      filters:
-        - throttle: 20s
+    # cell_voltage_overvoltage_recovery:
+    #   name: "${name} cell voltage overvoltage recovery"
+    #   filters:
+    #     - throttle: 33s
+    # cell_voltage_overvoltage_delay:
+    #   name: "${name} cell voltage overvoltage delay"
+    #   filters:
+    #     - throttle: 20s
     cell_voltage_undervoltage_protection:
       name: "${name} cell voltage undervoltage protection"
       id: bms_cell_uvp
       filters:
         - throttle: 27s
-    cell_voltage_undervoltage_recovery:
-      name: "${name} cell voltage undervoltage recovery"
-      filters:
-        - throttle: 34s
-    cell_voltage_undervoltage_delay:
-      name: "${name} cell voltage undervoltage delay"
-      filters:
-        - throttle: 21s
-    cell_pressure_difference_protection:
-      name: "${name} cell pressure difference protection"
-      filters:
-        - throttle: 28s
+    # cell_voltage_undervoltage_recovery:
+    #   name: "${name} cell voltage undervoltage recovery"
+    #   filters:
+    #     - throttle: 34s
+    # cell_voltage_undervoltage_delay:
+    #   name: "${name} cell voltage undervoltage delay"
+    #   filters:
+    #     - throttle: 21s
+    # cell_pressure_difference_protection:
+    #   name: "${name} cell pressure difference protection"
+    #   filters:
+    #     - throttle: 28s
     discharging_overcurrent_protection:
       name: "${name} discharging overcurrent protection"
       filters:
         - throttle: 35s
-    discharging_overcurrent_delay:
-      name: "${name} discharging overcurrent delay"
-      filters:
-        - throttle: 22s
+    # discharging_overcurrent_delay:
+    #   name: "${name} discharging overcurrent delay"
+    #   filters:
+    #     - throttle: 22s
     charging_overcurrent_protection:
       name: "${name} charging overcurrent protection"
       filters:
         - throttle: 29s
-    charging_overcurrent_delay:
-      name: "${name} charging overcurrent delay"
-      filters:
-        - throttle: 36s
+    # charging_overcurrent_delay:
+    #   name: "${name} charging overcurrent delay"
+    #   filters:
+    #     - throttle: 36s
     balance_starting_voltage:
       name: "${name} balance starting voltage"
       filters:
         - throttle: 23s
-    balance_opening_pressure_difference:
-      name: "${name} balance opening pressure difference"
-      filters:
-        - throttle: 30s
-    power_tube_temperature_protection:
-      name: "${name} power tube temperature protection"
-      filters:
-        - throttle: 37s
-    power_tube_temperature_recovery:
-      name: "${name} power tube temperature recovery"
-      filters:
-        - throttle: 24s
-    temperature_sensor_temperature_protection:
-      name: "${name} temperature sensor temperature protection"
-      filters:
-        - throttle: 31s
-    temperature_sensor_temperature_recovery:
-      name: "${name} temperature sensor temperature recovery"
-      filters:
-        - throttle: 38s
-    temperature_sensor_temperature_difference_protection:
-      name: "${name} temperature sensor temperature difference protection"
-      filters:
-        - throttle: 25s
-    charging_high_temperature_protection:
-      name: "${name} charging high temperature protection"
-      filters:
-        - throttle: 32s
-    discharging_high_temperature_protection:
-      name: "${name} discharging high temperature protection"
-      filters:
-        - throttle: 39s
-    charging_low_temperature_protection:
-      name: "${name} charging low temperature protection"
-      filters:
-        - throttle: 26s
-    charging_low_temperature_recovery:
-      name: "${name} charging low temperature recovery"
-      filters:
-        - throttle: 33s
-    discharging_low_temperature_protection:
-      name: "${name} discharging low temperature protection"
-      filters:
-        - throttle: 20s
-    discharging_low_temperature_recovery:
-      name: "${name} discharging low temperature recovery"
-      filters:
-        - throttle: 27s
+    # balance_opening_pressure_difference:
+    #   name: "${name} balance opening pressure difference"
+    #   filters:
+    #     - throttle: 30s
+    # power_tube_temperature_protection:
+    #   name: "${name} power tube temperature protection"
+    #   filters:
+    #     - throttle: 37s
+    # power_tube_temperature_recovery:
+    #   name: "${name} power tube temperature recovery"
+    #   filters:
+    #     - throttle: 24s
+    # temperature_sensor_temperature_protection:
+    #   name: "${name} temperature sensor temperature protection"
+    #   filters:
+    #     - throttle: 31s
+    # temperature_sensor_temperature_recovery:
+    #   name: "${name} temperature sensor temperature recovery"
+    #   filters:
+    #     - throttle: 38s
+    # temperature_sensor_temperature_difference_protection:
+    #   name: "${name} temperature sensor temperature difference protection"
+    #   filters:
+    #     - throttle: 25s
+    # charging_high_temperature_protection:
+    #   name: "${name} charging high temperature protection"
+    #   filters:
+    #     - throttle: 32s
+    # discharging_high_temperature_protection:
+    #   name: "${name} discharging high temperature protection"
+    #   filters:
+    #     - throttle: 39s
+    # charging_low_temperature_protection:
+    #   name: "${name} charging low temperature protection"
+    #   filters:
+    #     - throttle: 26s
+    # charging_low_temperature_recovery:
+    #   name: "${name} charging low temperature recovery"
+    #   filters:
+    #     - throttle: 33s
+    # discharging_low_temperature_protection:
+    #   name: "${name} discharging low temperature protection"
+    #   filters:
+    #     - throttle: 20s
+    # discharging_low_temperature_recovery:
+    #   name: "${name} discharging low temperature recovery"
+    #   filters:
+    #     - throttle: 27s
     total_battery_capacity_setting:
       id: total_battery_capacity_setting
       name: "${name} total battery capacity setting"
       filters:
         - throttle: 34s
-    current_calibration:
-      name: "${name} current calibration"
-      filters:
-        - throttle: 21s
-    device_address:
-      name: "${name} device address"
-      filters:
-        - throttle: 28s
-    sleep_wait_time:
-      name: "${name} sleep wait time"
-      filters:
-        - throttle: 35s
-    alarm_low_volume:
-      name: "${name} alarm low volume"
-      filters:
-        - throttle: 22s
-    manufacturing_date:
-      name: "${name} manufacturing date"
-      filters:
-        - throttle: 29s
-    total_runtime:
-      name: "${name} total runtime"
-      filters:
-        - throttle: 36s
-    actual_battery_capacity:
-      name: "${name} actual battery capacity"
-      filters:
-        - throttle: 23s
+    # current_calibration:
+    #   name: "${name} current calibration"
+    #   filters:
+    #     - throttle: 21s
+    # device_address:
+    #   name: "${name} device address"
+    #   filters:
+    #     - throttle: 28s
+    # sleep_wait_time:
+    #   name: "${name} sleep wait time"
+    #   filters:
+    #     - throttle: 35s
+    # alarm_low_volume:
+    #   name: "${name} alarm low volume"
+    #   filters:
+    #     - throttle: 22s
+    # manufacturing_date:
+    #   name: "${name} manufacturing date"
+    #   filters:
+    #     - throttle: 29s
+    # total_runtime:
+    #   name: "${name} total runtime"
+    #   filters:
+    #     - throttle: 36s
+    # actual_battery_capacity:
+    #   name: "${name} actual battery capacity"
+    #   filters:
+    #     - throttle: 23s

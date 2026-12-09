@@ -433,27 +433,28 @@ sensor:
   # ── NEW: hold-register views, READ-ONLY (LuxCloud app 5.0.1, see docs/luxcloud-app-vs-repo.md) ──
   # Only display what the hub already caches from the hold poll: no extra traffic,
   # no write path. Each enabled one is one more MQTT entity (heap!), so only the
-  # important ones are on; uncomment the rest if needed.
+  # important ones are on; uncomment the rest if needed. Work mode / AC charge type /
+  # discharge control / EOD type / battery type are shown by the selects further down.
   - platform: luxpower_sna
     luxpower_sna_id: lux_hub
-    hold_work_mode:
-      name: "lux_${name} Work Mode"
-      entity_category: diagnostic
-    hold_ac_charge_type:
-      name: "lux_${name} AC Charge Type"
-      entity_category: diagnostic
-    hold_discharge_control_type:
-      name: "lux_${name} Discharge Control Type"
-      entity_category: diagnostic
-    hold_on_grid_eod_type:
-      name: "lux_${name} On Grid EOD Type"
-      entity_category: diagnostic
+    # hold_work_mode:                    # replaced by the select of the same name below
+    #   name: "lux_${name} Work Mode"
+    #   entity_category: diagnostic
+    # hold_ac_charge_type:                    # replaced by the select of the same name below
+    #   name: "lux_${name} AC Charge Type"
+    #   entity_category: diagnostic
+    # hold_discharge_control_type:                    # replaced by the select of the same name below
+    #   name: "lux_${name} Discharge Control Type"
+    #   entity_category: diagnostic
+    # hold_on_grid_eod_type:                    # replaced by the select of the same name below
+    #   name: "lux_${name} On Grid EOD Type"
+    #   entity_category: diagnostic
     hold_pv_input_mode:
       name: "lux_${name} PV Input Mode"
       entity_category: diagnostic
-    hold_battery_type:
-      name: "lux_${name} Battery Type"
-      entity_category: diagnostic
+    # hold_battery_type:                    # replaced by the select of the same name below
+    #   name: "lux_${name} Battery Type"
+    #   entity_category: diagnostic
     hold_ac_charge_start_1:
       name: "lux_${name} AC Charge Start 1"
       entity_category: diagnostic
@@ -564,22 +565,31 @@ sensor:
 #     flag_forced_charge:       {name: "lux_${name} Forced Charge Flag"}
 #     flag_feed_in_grid:        {name: "lux_${name} Feed In Grid Flag"}
 
-# ── NEW: WRITE-CAPABLE selects (all off on purpose: each one writes to the real inverter) ──
-# Enable one at a time and test with the inverter in a safe state.
-# select:
-#   - platform: luxpower_sna
-#     luxpower_sna_id: lux_hub
-#     work_mode:              {name: "lux_${name} Work Mode Select"}           # reg 110 bit 11
-#     ac_charge_type:         {name: "lux_${name} AC Charge Type Select"}      # reg 120 bits 1-3
-#     discharge_control_type: {name: "lux_${name} Discharge Control Select"}   # reg 120 bits 4-5
-#     on_grid_eod_type:       {name: "lux_${name} On Grid EOD Type Select"}    # reg 120 bit 6
-#     pv_input_mode:          {name: "lux_${name} PV Input Mode Select"}       # reg 20
-#     # Battery model bits live in reg 0 (HOLD_MODEL, shared with power rating / meter bits;
-#     # the component does read-modify-write of only these bits). Brand/capacity are refused
-#     # unless the battery type already matches (Lithium / Lead-acid): change the type first.
-#     battery_type:           {name: "lux_${name} Battery Type Select"}        # reg 0 bits 8-9
-#     lithium_battery_brand:  {name: "lux_${name} Lithium Brand Select"}       # reg 0 bits 10-14
-#     lead_acid_capacity:     {name: "lux_${name} Lead-acid Capacity Select"}  # reg 0 bits 10-14
+# ── NEW: selects, app-like (read the current value from the inverter, and WRITE when changed) ──
+# Nothing is written until you pick a value; the component reads the register first and only
+# changes the masked bits (read-modify-write). Battery model bits live in reg 0 (shared with
+# power rating / meter bits). Brand/capacity are refused unless the battery type already
+# matches (Lithium / Lead-acid): change the type first, then the brand.
+select:
+  - platform: luxpower_sna
+    luxpower_sna_id: lux_hub
+    work_mode:
+      name: "lux_${name} Work Mode"                    # reg 110 bit 11
+    ac_charge_type:
+      name: "lux_${name} AC Charge Type"               # reg 120 bits 1-3
+    discharge_control_type:
+      name: "lux_${name} Discharge Control Type"       # reg 120 bits 4-5
+    on_grid_eod_type:
+      name: "lux_${name} On Grid EOD Type"             # reg 120 bit 6
+    battery_type:
+      name: "lux_${name} Battery Type"                 # reg 0 bits 8-9
+    lithium_battery_brand:
+      name: "lux_${name} Lithium Battery Brand"        # reg 0 bits 10-14, only while type = Lithium
+    # ── Uncomment if needed ──
+    # pv_input_mode:
+    #   name: "lux_${name} PV Input Mode Select"       # reg 20
+    # lead_acid_capacity:
+    #   name: "lux_${name} Lead-acid Capacity Select"  # reg 0 bits 10-14, only while type = Lead-acid
 
 # ── Time slots (writable, existing platform) ──
 # time:
