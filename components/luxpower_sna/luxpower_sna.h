@@ -717,7 +717,9 @@ class LuxpowerSNAComponent : public Component {
 #ifdef USE_ESP32
     // ---- ARP kick (manual diagnostic): force the dongle off its cloud path ----
     enum class ArpKickPhase : uint8_t { DONE, RESOLVING, SPOOFING, RESTORING };
-    static const uint32_t ARP_KICK_SECONDS      = 120;  // how long to keep the dongle cut off
+    // 10 min, not 2: the dongle only pushes to the LUX cloud every ~5 min, so a
+    // shorter cutoff may never span even one missed push (user's observation).
+    static const uint32_t ARP_KICK_SECONDS      = 600;  // how long to keep the dongle cut off
     static const uint32_t ARP_KICK_SEND_MS      = 2000; // re-send cadence while cut off
     static const uint8_t  ARP_KICK_RESTORE_N    = 5;    // corrective frames sent at the end
     static const uint8_t  ARP_KICK_MAX_ATTEMPTS = 10;   // give up resolving MACs after this many tries
