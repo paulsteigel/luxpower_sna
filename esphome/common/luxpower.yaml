@@ -176,6 +176,23 @@ number:
             id(lux_hub).set_port((uint16_t)x);
             if (id(lux_hub).is_config_ready()) id(lux_hub).reconnect();
 
+  - platform: template
+    id: lux_config_arp_kick_minutes
+    name: "lux_${name} ARP Kick Duration (min)"
+    icon: "mdi:timer-cog"
+    entity_category: config
+    optimistic: true
+    restore_value: true
+    initial_value: 15
+    min_value: 2
+    max_value: 60
+    step: 1
+    mode: box
+    on_value:
+      then:
+        - lambda: |-
+            id(lux_hub).set_arp_kick_minutes((uint32_t) x);
+
   - platform: luxpower_sna
     luxpower_sna_id: lux_hub
     # ── Essential charge/discharge controls ──

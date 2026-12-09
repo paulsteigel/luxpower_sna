@@ -1203,8 +1203,8 @@ void LuxpowerSNAComponent::action_arp_kick_dongle() {
     arp_kick_attempts_       = 0;
     arp_kick_phase_          = ArpKickPhase::RESOLVING;
     arp_kick_next_action_ms_ = millis();
-    ESP_LOGW(TAG, "ARP kick: starting — will cut %s off its gateway for %u s, then restore",
-             host_.c_str(), (unsigned) ARP_KICK_SECONDS);
+    ESP_LOGW(TAG, "ARP kick: starting — will cut %s off its gateway for %u min, then restore",
+             host_.c_str(), (unsigned) arp_kick_minutes_);
 #else
     ESP_LOGW(TAG, "ARP kick: not supported on this platform");
 #endif
@@ -1246,7 +1246,7 @@ void LuxpowerSNAComponent::tick_arp_kick_(uint32_t now) {
             memcpy(arp_kick_gw_mac_, gw_eth->addr, 6);
             memcpy(arp_kick_dongle_mac_, dongle_eth->addr, 6);
             arp_kick_phase_          = ArpKickPhase::SPOOFING;
-            arp_kick_deadline_ms_    = now + ARP_KICK_SECONDS * 1000UL;
+            arp_kick_deadline_ms_    = now + arp_kick_minutes_ * 60UL * 1000UL;
             arp_kick_sent_           = 0;
             arp_kick_next_action_ms_ = now;
             ESP_LOGW(TAG, "ARP kick: resolved MACs, spoofing dongle's gateway entry now");
@@ -1287,8 +1287,8 @@ void LuxpowerSNAComponent::tick_arp_kick_(uint32_t now) {
             arp_kick_phase_          = ArpKickPhase::RESTORING;
             arp_kick_restore_count_  = 0;
             arp_kick_next_action_ms_ = now;
-            ESP_LOGW(TAG, "ARP kick: %u s window over (%u frames sent) — restoring real gateway",
-                     (unsigned) ARP_KICK_SECONDS, (unsigned) arp_kick_sent_);
+            ESP_LOGW(TAG, "ARP kick: %u min window over (%u frames sent) — restoring real gateway",
+                     (unsigned) arp_kick_minutes_, (unsigned) arp_kick_sent_);
         } else {
             arp_kick_next_action_ms_ = now + ARP_KICK_SEND_MS;
         }

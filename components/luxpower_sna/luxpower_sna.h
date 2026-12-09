@@ -447,6 +447,9 @@ class LuxpowerSNAComponent : public Component {
     // own network stack after a while without the cloud link; this tests that without
     // touching the router. See tick_arp_kick_() for the (non-blocking) state machine.
     void action_arp_kick_dongle();
+#ifdef USE_ESP32
+    void set_arp_kick_minutes(uint32_t m) { arp_kick_minutes_ = (m >= 1 && m <= 60) ? m : 15; }
+#endif
 
     // ---- Sensor setters (Section 1 – bank 0) ----
     void set_lux_status_text_sensor(text_sensor::TextSensor *s)         { lux_status_text_ = s; }
@@ -717,12 +720,14 @@ class LuxpowerSNAComponent : public Component {
 #ifdef USE_ESP32
     // ---- ARP kick (manual diagnostic): force the dongle off its cloud path ----
     enum class ArpKickPhase : uint8_t { DONE, RESOLVING, SPOOFING, RESTORING };
-    // 10 min, not 2: the dongle only pushes to the LUX cloud every ~5 min, so a
-    // shorter cutoff may never span even one missed push (user's observation).
-    static const uint32_t ARP_KICK_SECONDS      = 600;  // how long to keep the dongle cut off
     static const uint32_t ARP_KICK_SEND_MS      = 2000; // re-send cadence while cut off
     static const uint8_t  ARP_KICK_RESTORE_N    = 5;    // corrective frames sent at the end
     static const uint8_t  ARP_KICK_MAX_ATTEMPTS = 10;   // give up resolving MACs after this many tries
+    // Adjustable from HA (lux_${name} ARP Kick Duration (min) number entity) instead of a
+    // compile-time constant: the dongle only pushes to the LUX cloud every ~5 min, so how
+    // long a cutoff needs to span even one missed push is a guess worth tuning without a
+    // reflash each time. Default 15 min; set_arp_kick_minutes() clamps to a sane range.
+    uint32_t     arp_kick_minutes_{15};
     ArpKickPhase arp_kick_phase_{ArpKickPhase::DONE};
     uint32_t     arp_kick_next_action_ms_{0};
     uint32_t     arp_kick_deadline_ms_{0};
